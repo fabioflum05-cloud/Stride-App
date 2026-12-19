@@ -65,7 +65,8 @@ export function MorningSheet({ visible, onClose, onSaved }: {
   const [saveWarning, setSaveWarning] = useState<string | null>(null);
 
   // Erinnerungs-Nachfrage: erscheint einmalig nach dem ersten gespeicherten Morgen-Check.
-  const [reminderAsk, setReminderAsk] = useState<ReminderTime | null>(null);
+  // `wake` ist die ermittelte übliche Aufwachzeit, `at` der daraus abgeleitete Vorschlag.
+  const [reminderAsk, setReminderAsk] = useState<{ wake: ReminderTime; at: ReminderTime } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -146,10 +147,11 @@ export function MorningSheet({ visible, onClose, onSaved }: {
       const wakeTimes = history
         .map(h => h.wakeTime ?? h.date)
         .filter((t): t is string => typeof t === 'string');
+      const wake = suggestReminderTime(wakeTimes, 0);
       const suggestion = suggestReminderTime(wakeTimes);
-      if (!suggestion) return false;
+      if (!wake || !suggestion) return false;
 
-      setReminderAsk(suggestion);
+      setReminderAsk({ wake, at: suggestion });
       return true;
     } catch {
       return false;
@@ -234,11 +236,11 @@ export function MorningSheet({ visible, onClose, onSaved }: {
               <View style={styles.reminderBlock}>
                 <Text style={styles.sectionTitle}>Morgens erinnern?</Text>
                 <Text style={styles.body}>
-                  Du wachst meistens gegen {formatReminderTime({ hour: reminderAsk.hour, minute: Math.max(0, reminderAsk.minute - 15) })} auf.
-                  Soll Stride dich um {formatReminderTime(reminderAsk)} an den Morgen-Check erinnern?
+                  Du wachst meistens gegen {formatReminderTime(reminderAsk.wake)} auf.
+                  Soll Stride dich um {formatReminderTime(reminderAsk.at)} an den Morgen-Check erinnern?
                 </Text>
-                <TouchableOpacity style={styles.primaryBtn} onPress={() => acceptReminder(reminderAsk)} activeOpacity={0.85}>
-                  <Text style={styles.primaryBtnText}>Ja, um {formatReminderTime(reminderAsk)}</Text>
+                <TouchableOpacity style={styles.primaryBtn} onPress={() => acceptReminder(reminderAsk.at)} activeOpacity={0.85}>
+                  <Text style={styles.primaryBtnText}>Ja, um {formatReminderTime(reminderAsk.at)}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.textBtn} onPress={declineReminder} activeOpacity={0.7}>
                   <Text style={styles.textBtnText}>Nicht erinnern</Text>

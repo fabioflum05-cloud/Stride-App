@@ -1,11 +1,21 @@
 // app/athlete-profile.tsx
+// Athleten-Profil. Auf constants/design.ts und components/Card.tsx umgestellt.
+// VO2max bleibt eine rein manuelle Eingabe (direkt oder über den Cooper-Test) — das
+// ist die einzige Stelle in der App, an der dieser Wert erfasst wird.
+// Laden, Speichern und alle Berechnungen sind unverändert.
+
 import BackButton from '@/components/BackButton';
+import { Card } from '@/components/Card';
+import { EmptyState } from '@/components/EmptyState';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useRef, useState } from 'react';
-import { Animated, Dimensions, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  Animated, Dimensions, KeyboardAvoidingView, Modal, Platform,
+  ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
+} from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
-import { useLanguage } from '../constants/LanguageContext';
+import { radius, space, statusColors, type } from '../constants/design';
 import { getFullPalette, useAppTheme } from '../constants/ThemeContext';
 import { fetchAndImportHealthData, getLastHealthSync, isHealthKitAvailable } from '../utils/applehealth';
 import { calc1RM } from '../utils/oneRepMax';
@@ -37,20 +47,30 @@ function formatDate(dateString: string) {
   return `${date.getDate()}.${date.getMonth() + 1}`;
 }
 
-function vo2Label(v: number, lang: string): { label: string; color: string } {
-  if (v >= 55) return { label: lang === 'en' ? 'Excellent' : 'Exzellent', color: '#4ADE80' };
-  if (v >= 45) return { label: lang === 'en' ? 'Good' : 'Gut', color: '#818CF8' };
-  if (v >= 35) return { label: lang === 'en' ? 'Average' : 'Durchschnitt', color: '#FBBF24' };
-  return { label: lang === 'en' ? 'Below average' : 'Unterdurchschnitt', color: '#F87171' };
+/** Einordnung des VO2max. Die Schwellen sind unverändert. */
+function vo2Label(v: number, isDark: boolean): { label: string; color: string } {
+  const c = statusColors(isDark);
+  if (v >= 55) return { label: 'Exzellent', color: c.good };
+  if (v >= 45) return { label: 'Gut', color: c.good };
+  if (v >= 35) return { label: 'Durchschnitt', color: c.mid };
+  return { label: 'Unterdurchschnittlich', color: c.bad };
 }
 
+/** Cooper-Test: aus der in 12 Minuten gelaufenen Distanz geschätzter VO2max. */
 function cooperVo2max(distanceMeters: number): number {
   return Math.round(((distanceMeters - 504.9) / 44.73) * 10) / 10;
 }
 
+const VO2_SOURCE_LABEL: Record<Vo2Data['source'], string> = {
+  manual: 'manuell eingetragen',
+  cooper: 'aus Cooper-Test berechnet',
+  apple_health: 'aus Apple Health',
+};
+
 export default function AthleteProfileScreen() {
   const { colors } = useAppTheme();
-  const { lang } = useLanguage();
+  const theme = getFullPalette(colors);
+  const s = styles(theme);
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [weightEntries, setWeightEntries] = useState<WeightEntry[]>([]);
@@ -69,17 +89,6 @@ export default function AthleteProfileScreen() {
   const [cooperInput, setCooperInput] = useState('');
 
   const fade = useRef(new Animated.Value(0)).current;
-  const slide = useRef(new Animated.Value(20)).current;
-
-  const theme = getFullPalette(colors);
-  const isDark = colors.isDark;
-  const bg = isDark ? '#0F0E0D' : colors.bg;
-  const card = isDark ? '#1C1917' : colors.card;
-  const cardAlt = isDark ? '#242120' : colors.cardSecondary;
-  const border = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)';
-  const text = isDark ? '#F5F0EE' : '#1A1209';
-  const textMuted = isDark ? 'rgba(245,240,238,0.45)' : 'rgba(26,18,9,0.45)';
-  const textDim = isDark ? 'rgba(245,240,238,0.22)' : 'rgba(26,18,9,0.22)';
 
   const load = useCallback(async () => {
     try {
@@ -107,7 +116,9 @@ export default function AthleteProfileScreen() {
               const weight = parseFloat(set.weight || '0'), reps = parseFloat(set.reps || '0');
               if (weight <= 0 || reps <= 0) return;
               const oneRM = calc1RM(weight, reps);
-              if (!prMap[ex.name] || oneRM > prMap[ex.name].oneRM) prMap[ex.name] = { exercise: ex.name, oneRM, weight, reps };
+              if (!prMap[ex.name] || oneRM > prMap[ex.name].oneRM) {
+                prMap[ex.name] = { exercise: ex.name, oneRM, weight, reps };
+              }
             });
           });
         });
@@ -115,7 +126,9 @@ export default function AthleteProfileScreen() {
       }
 
       setLastSync(await getLastHealthSync());
-    } catch {}
+    } catch {
+      // Screen bleibt bedienbar, auch wenn Teile fehlen.
+    }
     setLoaded(true);
   }, []);
 
@@ -133,11 +146,8 @@ export default function AthleteProfileScreen() {
 
   useFocusEffect(useCallback(() => {
     load();
-    fade.setValue(0); slide.setValue(20);
-    Animated.parallel([
-      Animated.timing(fade, { toValue: 1, duration: 400, useNativeDriver: true }),
-      Animated.spring(slide, { toValue: 0, useNativeDriver: true, tension: 60, friction: 10 }),
-    ]).start();
+    fade.setValue(0);
+    Animated.timing(fade, { toValue: 1, duration: 400, useNativeDriver: true }).start();
   }, [load]));
 
   async function saveVo2Manual() {
@@ -159,7 +169,7 @@ export default function AthleteProfileScreen() {
     setShowVo2Modal(false); setCooperInput('');
   }
 
-  // ─── Computed ─────────────────────────────────────────────────────────────
+  // ─── Abgeleitete Werte ──────────────────────────────────────────────────────
   const validHRV = healthHistory.filter(h => h.hrv !== null).map(h => h.hrv as number);
   const avgHRV = validHRV.length ? Math.round(validHRV.reduce((a, b) => a + b, 0) / validHRV.length) : null;
   const validHR = healthHistory.filter(h => h.restingHR !== null).map(h => h.restingHR as number);
@@ -170,253 +180,256 @@ export default function AthleteProfileScreen() {
   const chartData = last30Weight.length >= 2 ? last30Weight.map(e => e.weight) : null;
   const chartLabels = last30Weight.length >= 2 ? last30Weight.map(e => formatDate(e.date)) : [];
 
-  const cardStyle = { backgroundColor: card, borderRadius: 20, padding: 20, marginBottom: 12, ...theme.shadow };
-  const sectionTitleStyle = { color: text, fontSize: 16, fontWeight: '700' as const, marginBottom: 14 };
-  const labelStyle = { color: textDim, fontSize: 10, fontWeight: '700' as const, letterSpacing: 1, textTransform: 'uppercase' as const };
-  const inputStyle = { backgroundColor: cardAlt, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, color: text, fontSize: 16, borderWidth: 1, borderColor: border, marginTop: 8 };
+  const personal = [
+    { label: 'Name', value: profile?.name || '–' },
+    { label: 'Alter', value: profile?.age ? `${profile.age} Jahre` : '–' },
+    { label: 'Grösse', value: profile?.height ? `${profile.height} cm` : '–' },
+    { label: 'Gewicht', value: profile?.weight ? `${profile.weight} kg` : '–' },
+  ];
 
-  if (!loaded) return (
-    <View style={{ flex: 1, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ color: textMuted }}>{lang === 'en' ? 'Loading...' : 'Laden...'}</Text>
-    </View>
-  );
+  if (!loaded) {
+    return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
+  }
 
   return (
-    <View style={{ flex: 1, backgroundColor: bg }}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 100 }} showsVerticalScrollIndicator={false}>
-        <Animated.View style={{ opacity: fade, transform: [{ translateY: slide }] }}>
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
+        <Animated.View style={{ opacity: fade }}>
           <BackButton />
 
-          <Text style={{ color: textDim, fontSize: 11, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', marginBottom: 6 }}>
-            {lang === 'en' ? 'Athlete' : 'Athlet'}
-          </Text>
-          <Text style={{ color: text, fontSize: 30, fontWeight: '800', marginBottom: 20, letterSpacing: -0.8 }}>
-            {profile?.name || (lang === 'en' ? 'Athlete Profile' : 'Athleten-Profil')}
-          </Text>
-
-          {/* Personal Data */}
-          <View style={cardStyle}>
-            <Text style={sectionTitleStyle}>{lang === 'en' ? 'Personal Data' : 'Persönliche Daten'}</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-              {[
-                { label: lang === 'en' ? 'Name' : 'Name', value: profile?.name || '—' },
-                { label: lang === 'en' ? 'Age' : 'Alter', value: profile?.age ? `${profile.age} ${lang === 'en' ? 'yrs' : 'Jahre'}` : '—' },
-                { label: lang === 'en' ? 'Height' : 'Größe', value: profile?.height ? `${profile.height} cm` : '—' },
-                { label: lang === 'en' ? 'Weight' : 'Gewicht', value: profile?.weight ? `${profile.weight} kg` : '—' },
-              ].map(item => (
-                <View key={item.label} style={{ width: '47%', backgroundColor: cardAlt, borderRadius: 14, padding: 14 }}>
-                  <Text style={labelStyle}>{item.label}</Text>
-                  <Text style={{ color: text, fontSize: 18, fontWeight: '700', marginTop: 6 }}>{item.value}</Text>
-                </View>
-              ))}
-            </View>
+          <View style={s.header}>
+            <Text style={s.caption}>Athlet</Text>
+            <Text style={s.title}>{profile?.name || 'Athleten-Profil'}</Text>
           </View>
 
-          {/* Fitness Metrics */}
-          <View style={cardStyle}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <Text style={[sectionTitleStyle, { marginBottom: 0 }]}>{lang === 'en' ? 'Fitness Metrics' : 'Fitness Metriken'}</Text>
-              {isHealthKitAvailable() && (
-                <TouchableOpacity onPress={syncAppleHealth} disabled={syncing}
-                  style={{ backgroundColor: colors.accent + '18', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: colors.accent + '40' }}>
-                  <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '700' }}>
-                    {syncing ? (lang === 'en' ? 'Syncing…' : 'Synchronisiere…') : `🍎 ${lang === 'en' ? 'Sync' : 'Sync'}`}
-                  </Text>
-                </TouchableOpacity>
-              )}
+          {/* Persönliche Daten */}
+          <Text style={s.sectionLabel}>Persönliche Daten</Text>
+          <View style={s.tileGrid}>
+            {personal.map(item => (
+              <Card key={item.label} padding="sm" style={s.tile}>
+                <Text style={s.tileValue}>{item.value}</Text>
+                <Text style={s.tileLabel}>{item.label}</Text>
+              </Card>
+            ))}
+          </View>
+
+          {/* Fitness-Werte */}
+          <Text style={s.sectionLabel}>Fitness-Werte</Text>
+          <Card style={s.card}>
+            <View style={s.statRow}>
+              <View style={s.stat}>
+                <Text style={s.statValue}>{avgRestingHR ?? '–'}</Text>
+                <Text style={s.statLabel}>Ø Ruhepuls</Text>
+                {avgRestingHR !== null && <Text style={s.statUnit}>bpm</Text>}
+              </View>
+              <View style={s.statDivider} />
+              <View style={s.stat}>
+                <Text style={s.statValue}>{avgHRV ?? '–'}</Text>
+                <Text style={s.statLabel}>Ø HRV</Text>
+                {avgHRV !== null && <Text style={s.statUnit}>ms</Text>}
+              </View>
+              <View style={s.statDivider} />
+              <View style={s.stat}>
+                <Text style={s.statValue}>{vo2 ? vo2.value : '–'}</Text>
+                <Text style={s.statLabel}>VO2max</Text>
+                {vo2 && <Text style={s.statUnit}>ml/kg/min</Text>}
+              </View>
             </View>
-            {lastSync && (
-              <Text style={{ color: textDim, fontSize: 10, marginTop: -8, marginBottom: 14 }}>
-                {lang === 'en' ? 'Last Apple Health sync' : 'Letzter Apple-Health-Sync'}: {new Date(lastSync).toLocaleString(lang === 'en' ? 'en-US' : 'de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+
+            {vo2 && (
+              <Text style={[s.note, { color: vo2Label(vo2.value, colors.isDark).color }]}>
+                {vo2Label(vo2.value, colors.isDark).label} · {VO2_SOURCE_LABEL[vo2.source]}
               </Text>
             )}
-            {syncError && (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -8, marginBottom: 14 }}>
-                <Text style={{ color: '#F87171', fontSize: 10, flex: 1 }}>
-                  {lang === 'en' ? 'Sync failed' : 'Sync fehlgeschlagen'}: {syncError}
+
+            <TouchableOpacity
+              onPress={() => { setVo2Tab('manual'); setVo2Input(vo2?.value ? String(vo2.value) : ''); setShowVo2Modal(true); }}
+              activeOpacity={0.7}
+            >
+              <Text style={s.link}>{vo2 ? 'VO2max ändern' : 'VO2max eintragen'}</Text>
+            </TouchableOpacity>
+
+            {isHealthKitAvailable() && (
+              <TouchableOpacity onPress={syncAppleHealth} disabled={syncing} activeOpacity={0.7}>
+                <Text style={s.syncText}>
+                  {syncing
+                    ? 'Synchronisiere …'
+                    : lastSync
+                      ? `Apple Health · zuletzt ${new Date(lastSync).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
+                      : 'Apple Health jetzt synchronisieren'}
                 </Text>
-                <TouchableOpacity onPress={() => setSyncError(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Text style={{ color: '#F87171', fontSize: 12, fontWeight: '700' }}>×</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-              <TouchableOpacity
-                onPress={() => { setVo2Tab('manual'); setVo2Input(vo2?.value ? String(vo2.value) : ''); setShowVo2Modal(true); }}
-                activeOpacity={0.8}
-                style={{ width: '47%', backgroundColor: cardAlt, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: colors.accent + '30' }}
-              >
-                <Text style={labelStyle}>VO2max</Text>
-                {vo2 ? (
-                  <>
-                    <Text style={{ color: text, fontSize: 18, fontWeight: '700', marginTop: 6 }}>
-                      {vo2.value} <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>ml/kg/min</Text>
-                    </Text>
-                    <Text style={{ color: vo2Label(vo2.value, lang).color, fontSize: 11, fontWeight: '700', marginTop: 4 }}>
-                      {vo2Label(vo2.value, lang).label}{vo2.source === 'apple_health' ? ' · 🍎' : ''}
-                    </Text>
-                  </>
-                ) : (
-                  <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '700', marginTop: 6 }}>{lang === 'en' ? '+ Add' : '+ Hinzufügen'}</Text>
-                )}
               </TouchableOpacity>
-              <View style={{ width: '47%', backgroundColor: cardAlt, borderRadius: 14, padding: 14 }}>
-                <Text style={labelStyle}>{lang === 'en' ? 'Avg Resting HR' : 'Ø Ruhepuls'}</Text>
-                <Text style={{ color: text, fontSize: 18, fontWeight: '700', marginTop: 6 }}>{avgRestingHR ? `${avgRestingHR} bpm` : '—'}</Text>
-              </View>
-              <View style={{ width: '47%', backgroundColor: cardAlt, borderRadius: 14, padding: 14 }}>
-                <Text style={labelStyle}>{lang === 'en' ? 'Avg HRV' : 'Ø HRV'}</Text>
-                <Text style={{ color: text, fontSize: 18, fontWeight: '700', marginTop: 6 }}>{avgHRV ? `${avgHRV} ms` : '—'}</Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Weight history graph */}
-          <View style={cardStyle}>
-            <Text style={sectionTitleStyle}>{lang === 'en' ? 'Weight History' : 'Gewichtsverlauf'}</Text>
-            {chartData ? (
-              <>
-                <LineChart
-                  data={{
-                    labels: chartLabels.filter((_, i) => i % Math.ceil(chartLabels.length / 6) === 0),
-                    datasets: [
-                      { data: chartData, color: () => colors.accent },
-                      ...(targetWeight > 0 ? [{ data: chartData.map(() => targetWeight), color: () => '#4ADE80B0', strokeDashArray: [5, 5] }] : []),
-                    ],
-                  }}
-                  width={screenWidth - 32}
-                  height={180}
-                  chartConfig={{
-                    backgroundColor: 'transparent',
-                    backgroundGradientFrom: card,
-                    backgroundGradientTo: card,
-                    decimalPlaces: 1,
-                    color: (opacity = 1) => hexToRgba(colors.accent, opacity),
-                    labelColor: () => textMuted,
-                    propsForDots: { r: '4', strokeWidth: '2', stroke: colors.accent, fill: colors.accent },
-                    propsForBackgroundLines: { stroke: border },
-                  }}
-                  bezier
-                  style={{ borderRadius: 12, marginLeft: -16 }}
-                  withInnerLines
-                  withOuterLines={false}
-                  fromZero={false}
-                />
-                {targetWeight > 0 && (
-                  <View style={{ flexDirection: 'row', gap: 16, marginTop: 8 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent }} />
-                      <Text style={{ color: textMuted, fontSize: 11 }}>{lang === 'en' ? 'Weight' : 'Gewicht'}</Text>
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#4ADE80' }} />
-                      <Text style={{ color: textMuted, fontSize: 11 }}>{lang === 'en' ? 'Competition Weight' : 'Wettkampfgewicht'} ({targetWeight} kg)</Text>
-                    </View>
-                  </View>
-                )}
-              </>
-            ) : (
-              <Text style={{ color: textMuted, fontSize: 13 }}>
-                {lang === 'en' ? 'Not enough data yet — log your weight to see a graph.' : 'Noch nicht genug Daten — trage dein Gewicht ein, um einen Graphen zu sehen.'}
-              </Text>
             )}
-          </View>
 
-          {/* Training Stats */}
-          <View style={cardStyle}>
-            <Text style={sectionTitleStyle}>{lang === 'en' ? 'Training Stats' : 'Trainings-Stats'}</Text>
-            <View style={{ flexDirection: 'row', marginBottom: prs.length ? 18 : 0 }}>
-              {[
-                { label: lang === 'en' ? 'Total Sessions' : 'Gesamte Sessions', value: String(totalSessions) },
-              ].map((s, i) => (
-                <React.Fragment key={s.label}>
-                  {i > 0 && <View style={{ width: 1, backgroundColor: border }} />}
-                  <View style={{ flex: 1, alignItems: 'center' }}>
-                    <Text style={{ fontSize: 22, fontWeight: '800', color: colors.accent }}>{s.value}</Text>
-                    <Text style={{ fontSize: 10, color: textDim, textTransform: 'uppercase', letterSpacing: 1, marginTop: 4, fontWeight: '600' }}>{s.label}</Text>
+            {syncError && (
+              <View style={s.errorRow}>
+                <Text style={s.errorText}>Sync fehlgeschlagen: {syncError}</Text>
+                <TouchableOpacity onPress={() => setSyncError(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <Text style={s.errorText}>×</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </Card>
+
+          {/* Gewichtsverlauf */}
+          <Text style={s.sectionLabel}>Gewichtsverlauf</Text>
+          {chartData ? (
+            <Card style={s.card}>
+              <LineChart
+                data={{
+                  labels: chartLabels.filter((_, i) => i % Math.ceil(chartLabels.length / 6) === 0),
+                  datasets: [
+                    { data: chartData, color: () => theme.blue },
+                    ...(targetWeight > 0
+                      ? [{ data: chartData.map(() => targetWeight), color: () => theme.textTertiary, strokeDashArray: [5, 5] }]
+                      : []),
+                  ],
+                }}
+                width={screenWidth - 32}
+                height={180}
+                chartConfig={{
+                  backgroundColor: 'transparent',
+                  backgroundGradientFrom: colors.card,
+                  backgroundGradientTo: colors.card,
+                  decimalPlaces: 1,
+                  color: (opacity = 1) => hexToRgba(theme.blue, opacity),
+                  labelColor: () => theme.textSecondary,
+                  propsForDots: { r: '3', strokeWidth: '2', stroke: theme.blue, fill: colors.card },
+                  propsForBackgroundLines: { stroke: theme.borderLight },
+                }}
+                bezier
+                style={s.chart}
+                withInnerLines
+                withOuterLines={false}
+                fromZero={false}
+              />
+              {targetWeight > 0 && (
+                <View style={s.legend}>
+                  <View style={s.legendItem}>
+                    <View style={[s.legendDot, { backgroundColor: theme.blue }]} />
+                    <Text style={s.legendText}>Gewicht</Text>
                   </View>
-                </React.Fragment>
-              ))}
-            </View>
+                  <View style={s.legendItem}>
+                    <View style={[s.legendDot, { backgroundColor: theme.textTertiary }]} />
+                    <Text style={s.legendText}>Zielgewicht ({targetWeight} kg)</Text>
+                  </View>
+                </View>
+              )}
+            </Card>
+          ) : (
+            <EmptyState
+              title="Noch kein Gewichtsverlauf"
+              description="Ab zwei Einträgen zeichnet Stride hier die Kurve. Gewicht trägst du unter Gewicht ein."
+              style={s.card}
+            />
+          )}
 
+          {/* Training */}
+          <Text style={s.sectionLabel}>Training</Text>
+          <Card padding="none" style={s.card}>
+            <View style={s.rowFirst}>
+              <Text style={s.rowLabel}>Einheiten insgesamt</Text>
+              <Text style={s.rowValue}>{totalSessions > 0 ? `${totalSessions}` : '–'}</Text>
+            </View>
             {prs.length > 0 && (
-              <View style={{ paddingTop: 16, borderTopWidth: 1, borderTopColor: border }}>
-                <Text style={{ color: textDim, fontSize: 10, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 10 }}>
-                  {lang === 'en' ? 'Top PRs' : 'Top PRs'}
-                </Text>
-                {prs.map((pr, i) => (
-                  <View key={pr.exercise} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, borderBottomWidth: i < prs.length - 1 ? 1 : 0, borderBottomColor: border }}>
-                    <Text style={{ color: text, fontSize: 13, fontWeight: '600', flex: 1 }} numberOfLines={1}>{pr.exercise}</Text>
-                    <Text style={{ color: colors.accent, fontSize: 14, fontWeight: '800' }}>{pr.weight} kg × {pr.reps}</Text>
+              <>
+                <Text style={s.rowSection}>Top-Bestleistungen</Text>
+                {prs.map((pr, i, arr) => (
+                  <View key={pr.exercise} style={[s.row, i < arr.length - 1 && s.rowDivider]}>
+                    <Text style={s.rowLabel} numberOfLines={1}>{pr.exercise}</Text>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={s.rowValue}>{pr.weight} kg × {pr.reps}</Text>
+                      <Text style={s.rowSub}>{pr.oneRM} kg 1RM</Text>
+                    </View>
                   </View>
                 ))}
-              </View>
+              </>
             )}
-          </View>
+          </Card>
 
+          <View style={{ height: space.xxl * 2 }} />
         </Animated.View>
       </ScrollView>
 
-      {/* VO2max Modal */}
+      {/* VO2max */}
       <Modal visible={showVo2Modal} transparent animationType="slide" onRequestClose={() => setShowVo2Modal(false)}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-          <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}>
-            <View style={{ backgroundColor: card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, paddingBottom: 48 }}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-                <Text style={{ fontSize: 22, fontWeight: '800', color: text }}>VO2max</Text>
-                <TouchableOpacity onPress={() => setShowVo2Modal(false)} style={{ paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, backgroundColor: cardAlt }}>
-                  <Text style={{ color: textMuted, fontSize: 13, fontWeight: '600' }}>{lang === 'en' ? 'Cancel' : 'Abbrechen'}</Text>
+          <View style={s.overlay}>
+            <View style={s.sheet}>
+              <View style={s.grabber} />
+
+              <View style={s.sheetHead}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.caption}>Manuell erfasst</Text>
+                  <Text style={s.title}>VO2max</Text>
+                </View>
+                <TouchableOpacity onPress={() => setShowVo2Modal(false)} style={s.closeBtn} activeOpacity={0.7}>
+                  <Text style={s.closeBtnText}>Abbrechen</Text>
                 </TouchableOpacity>
               </View>
 
-              <View style={{ flexDirection: 'row', gap: 6, marginBottom: 24, backgroundColor: cardAlt, borderRadius: 16, padding: 4 }}>
-                {(['manual', 'cooper'] as const).map(tabKey => (
-                  <TouchableOpacity key={tabKey} onPress={() => setVo2Tab(tabKey)}
-                    style={{ flex: 1, paddingVertical: 9, borderRadius: 12, alignItems: 'center', backgroundColor: vo2Tab === tabKey ? colors.accent : 'transparent' }}>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: vo2Tab === tabKey ? '#fff' : textMuted }}>
-                      {tabKey === 'manual' ? (lang === 'en' ? 'Manual' : 'Manuell') : 'Cooper-Test'}
-                    </Text>
+              <View style={s.tabRow}>
+                {([
+                  { key: 'manual' as const, label: 'Wert eintragen' },
+                  { key: 'cooper' as const, label: 'Cooper-Test' },
+                ]).map(tab => (
+                  <TouchableOpacity
+                    key={tab.key}
+                    onPress={() => setVo2Tab(tab.key)}
+                    activeOpacity={0.7}
+                    style={[s.tab, vo2Tab === tab.key && s.tabActive]}
+                  >
+                    <Text style={[s.tabText, vo2Tab === tab.key && s.tabTextActive]}>{tab.label}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
 
               {vo2Tab === 'manual' ? (
-                <View style={{ gap: 16 }}>
+                <View style={{ gap: space.lg }}>
                   <View>
-                    <Text style={labelStyle}>VO2max (ml/kg/min)</Text>
+                    <Text style={s.fieldLabel}>VO2max in ml/kg/min</Text>
                     <TextInput
-                      style={inputStyle}
-                      value={vo2Input} onChangeText={setVo2Input} placeholder={lang === 'en' ? 'e.g. 48' : 'z. B. 48'} placeholderTextColor={textDim} keyboardType="decimal-pad"
+                      style={s.input}
+                      value={vo2Input}
+                      onChangeText={setVo2Input}
+                      placeholder="z. B. 48"
+                      placeholderTextColor={theme.textTertiary}
+                      keyboardType="decimal-pad"
                     />
                   </View>
-                  <TouchableOpacity onPress={saveVo2Manual} style={{ backgroundColor: colors.accent, borderRadius: 16, paddingVertical: 16, alignItems: 'center' }}>
-                    <Text style={{ color: '#fff', fontWeight: '800', fontSize: 16 }}>{lang === 'en' ? 'Save' : 'Speichern'}</Text>
+                  <TouchableOpacity onPress={saveVo2Manual} style={s.primaryBtn} activeOpacity={0.85}>
+                    <Text style={s.primaryBtnText}>Speichern</Text>
                   </TouchableOpacity>
                 </View>
               ) : (
-                <View style={{ gap: 16 }}>
-                  <View style={{ backgroundColor: cardAlt, borderRadius: 14, padding: 14, borderLeftWidth: 3, borderLeftColor: '#818CF8' }}>
-                    <Text style={{ color: textMuted, fontSize: 12, lineHeight: 18 }}>
-                      {lang === 'en' ? '💡 Run as far as possible in 12 minutes, then enter the distance covered.' : '💡 Laufe 12 Minuten lang so weit wie möglich und trage die zurückgelegte Distanz ein.'}
-                    </Text>
-                  </View>
+                <View style={{ gap: space.lg }}>
+                  <Text style={s.hint}>
+                    Laufe 12 Minuten lang so weit wie möglich und trage die zurückgelegte Distanz ein.
+                    Daraus schätzt Stride deinen VO2max.
+                  </Text>
                   <View>
-                    <Text style={labelStyle}>{lang === 'en' ? 'Distance in 12 min (meters)' : 'Distanz in 12 Min. (Meter)'}</Text>
+                    <Text style={s.fieldLabel}>Distanz in 12 Minuten, in Metern</Text>
                     <TextInput
-                      style={inputStyle}
-                      value={cooperInput} onChangeText={setCooperInput} placeholder={lang === 'en' ? 'e.g. 2400' : 'z. B. 2400'} placeholderTextColor={textDim} keyboardType="numeric"
+                      style={s.input}
+                      value={cooperInput}
+                      onChangeText={setCooperInput}
+                      placeholder="z. B. 2400"
+                      placeholderTextColor={theme.textTertiary}
+                      keyboardType="numeric"
                     />
                     {!!cooperInput && !isNaN(parseFloat(cooperInput)) && (
-                      <Text style={{ color: colors.accent, fontSize: 13, marginTop: 8, fontWeight: '700' }}>
-                        VO2max ≈ {Math.max(0, cooperVo2max(parseFloat(cooperInput)))} ml/kg/min
+                      <Text style={s.preview}>
+                        Ergibt rund {Math.max(0, cooperVo2max(parseFloat(cooperInput)))} ml/kg/min
                       </Text>
                     )}
                   </View>
-                  <TouchableOpacity onPress={saveVo2Cooper} style={{ backgroundColor: colors.accent, borderRadius: 16, paddingVertical: 16, alignItems: 'center' }}>
-                    <Text style={{ color: '#fff', fontWeight: '800', fontSize: 16 }}>{lang === 'en' ? 'Save' : 'Speichern'}</Text>
+                  <TouchableOpacity onPress={saveVo2Cooper} style={s.primaryBtn} activeOpacity={0.85}>
+                    <Text style={s.primaryBtnText}>Speichern</Text>
                   </TouchableOpacity>
                 </View>
               )}
+
+              <View style={{ height: space.lg }} />
             </View>
           </View>
         </KeyboardAvoidingView>
@@ -424,3 +437,97 @@ export default function AthleteProfileScreen() {
     </View>
   );
 }
+
+const styles = (theme: ReturnType<typeof getFullPalette>) => StyleSheet.create({
+  scroll: { paddingHorizontal: space.lg, paddingBottom: space.xxl * 2 },
+
+  header: { marginBottom: space.xl },
+  caption: { ...type.caption, color: theme.textSecondary, marginBottom: space.xs },
+  title: { ...type.title, color: theme.textPrimary },
+
+  sectionLabel: { ...type.caption, color: theme.textSecondary, marginBottom: space.sm, marginTop: space.lg },
+  card: { marginBottom: space.sm },
+
+  tileGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginBottom: space.sm },
+  tile: { flexBasis: '47%', flexGrow: 1 },
+  tileValue: { ...type.heading, color: theme.textPrimary },
+  tileLabel: { ...type.caption, color: theme.textSecondary, marginTop: space.xs },
+
+  statRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  stat: { flex: 1, alignItems: 'center' },
+  statDivider: { width: StyleSheet.hairlineWidth, alignSelf: 'stretch', backgroundColor: theme.borderLight },
+  statValue: { ...type.heading, color: theme.textPrimary },
+  statLabel: { ...type.caption, color: theme.textSecondary, marginTop: space.xs },
+  statUnit: { ...type.caption, color: theme.textTertiary },
+
+  note: { ...type.label, fontWeight: '600', marginTop: space.md },
+  link: { ...type.label, fontWeight: '600', color: theme.blue, marginTop: space.md },
+  syncText: { ...type.caption, color: theme.textSecondary, marginTop: space.md },
+  errorRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.md },
+  errorText: { ...type.caption, color: theme.red, flex: 1 },
+
+  chart: { borderRadius: radius.card, marginLeft: -space.lg },
+  legend: { flexDirection: 'row', gap: space.lg, marginTop: space.sm, flexWrap: 'wrap' },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  legendDot: { width: 8, height: 8, borderRadius: radius.pill },
+  legendText: { ...type.caption, color: theme.textSecondary },
+
+  rowFirst: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: space.lg, paddingVertical: space.lg,
+  },
+  rowSection: {
+    ...type.caption, color: theme.textSecondary,
+    paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.sm,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.borderLight,
+  },
+  row: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md,
+    paddingHorizontal: space.lg, paddingVertical: space.md,
+  },
+  rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.borderLight },
+  rowLabel: { ...type.body, color: theme.textPrimary, flex: 1 },
+  rowValue: { ...type.label, fontWeight: '600', color: theme.textPrimary },
+  rowSub: { ...type.caption, color: theme.textTertiary, marginTop: 2 },
+
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  sheet: {
+    backgroundColor: theme.card,
+    borderTopLeftRadius: space.xl, borderTopRightRadius: space.xl,
+    paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xl,
+  },
+  grabber: {
+    width: 36, height: 4, borderRadius: radius.pill, alignSelf: 'center',
+    backgroundColor: theme.border, marginBottom: space.lg,
+  },
+  sheetHead: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: space.xl },
+  closeBtn: {
+    paddingHorizontal: space.md, paddingVertical: space.sm,
+    borderRadius: radius.pill, backgroundColor: theme.cardSecondary,
+  },
+  closeBtnText: { ...type.label, color: theme.textSecondary },
+
+  tabRow: { flexDirection: 'row', gap: space.sm, marginBottom: space.xl },
+  tab: {
+    flex: 1, paddingVertical: space.sm, borderRadius: radius.pill, alignItems: 'center',
+    backgroundColor: theme.cardSecondary,
+  },
+  tabActive: { backgroundColor: theme.blue },
+  tabText: { ...type.caption, fontWeight: '600', color: theme.textSecondary },
+  tabTextActive: { color: '#fff' },
+
+  fieldLabel: { ...type.caption, color: theme.textSecondary, marginBottom: space.sm },
+  input: {
+    backgroundColor: theme.cardSecondary, borderRadius: radius.card,
+    paddingHorizontal: space.lg, paddingVertical: space.md,
+    ...type.title, color: theme.textPrimary,
+  },
+  preview: { ...type.label, fontWeight: '600', color: theme.blue, marginTop: space.sm },
+  hint: { ...type.label, color: theme.textSecondary },
+
+  primaryBtn: {
+    backgroundColor: theme.blue, borderRadius: radius.card,
+    padding: space.lg, alignItems: 'center',
+  },
+  primaryBtnText: { ...type.body, fontWeight: '600', color: '#fff' },
+});

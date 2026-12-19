@@ -232,7 +232,6 @@ export default function AchievementsScreen() {
     const completedQuests = JSON.parse(await AsyncStorage.getItem('completedQuests') || '{}');
     const quests: DailyQuest[] = [
       { id: 'q1', title: 'Schlaf loggen', titleEn: 'Log Sleep', desc: 'Logge deine heutige Nacht', descEn: "Log tonight's sleep", xp: 15, completed: !!completedQuests[`${todayStr}_q1`], color: theme.pink, bg: theme.pinkLight, progress: rawSleep ? 1 : 0, total: 1 },
-      { id: 'q2', title: 'Check-in machen', titleEn: 'Do Check-in', desc: 'Täglichen Check-in ausfüllen', descEn: 'Fill out your daily check-in', xp: 15, completed: !!completedQuests[`${todayStr}_q2`], color: theme.purple, bg: theme.purpleLight, progress: checkinList.some((c: any) => new Date(c.date ?? '').toDateString() === todayStr) ? 1 : 0, total: 1 },
       { id: 'q4', title: 'Battery tracken', titleEn: 'Track Battery', desc: 'Body Battery heute eintragen', descEn: 'Log your Body Battery today', xp: 10, completed: !!completedQuests[`${todayStr}_q4`], color: theme.green, bg: theme.greenLight, progress: battery && new Date(battery.date).toDateString() === todayStr ? 1 : 0, total: 1 },
       { id: 'q5', title: 'Training absolvieren', titleEn: 'Complete Workout', desc: 'Heute ein Training machen', descEn: 'Do a workout today', xp: 25, completed: !!completedQuests[`${todayStr}_q5`], color: theme.blue, bg: theme.blueLight, progress: workoutList.filter((w: any) => new Date(w.date).toDateString() === todayStr).length > 0 ? 1 : 0, total: 1 },
     ];
@@ -243,7 +242,6 @@ export default function AchievementsScreen() {
       { id: 'sc1', title: 'Mai Krieger', titleEn: 'May Warrior', desc: '20 Trainings im Mai', descEn: '20 workouts in May', color: theme.blue, bg: theme.blueLight, xp: 300, progress: workoutList.filter((w: any) => new Date(w.date).getMonth() === 4 && new Date(w.date).getFullYear() === 2026).length, total: 20, daysLeft: 27 },
       { id: 'sc2', title: 'Sleep Champion', titleEn: 'Sleep Champion', desc: '25 Nächte im Mai loggen', descEn: 'Log 25 nights in May', color: theme.pink, bg: theme.pinkLight, xp: 250, progress: rawSleep ? JSON.parse(rawSleep).filter((s: any) => new Date(s.date).getMonth() === 4).length : 0, total: 25, daysLeft: 27 },
       { id: 'sc3', title: 'Trainings-Streak', titleEn: 'Training Streak', desc: '21 Tage Streak im Mai', descEn: '21 day streak in May', color: theme.orange, bg: theme.orangeLight, xp: 400, progress: Math.min(streak, 21), total: 21, daysLeft: 27 },
-      { id: 'sc4', title: 'Score 80+', titleEn: 'Score 80+', desc: '10x Score über 80 erreichen', descEn: 'Reach a score over 80, 10x', color: theme.green, bg: theme.greenLight, xp: 350, progress: checkinList.filter((c: any) => c.score >= 80 && new Date(c.date ?? '').getMonth() === 4).length, total: 10, daysLeft: 27 },
       { id: 'sc5', title: 'PR Monat', titleEn: 'PR Month', desc: '3 neue PRs im Mai setzen', descEn: 'Set 3 new PRs in May', color: theme.purple, bg: theme.purpleLight, xp: 200, progress: Math.min(prCount, 3), total: 3, daysLeft: 27 },
     ];
     setSeasonChallenges(season);

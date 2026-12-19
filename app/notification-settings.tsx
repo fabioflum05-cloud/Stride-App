@@ -44,6 +44,7 @@ export default function NotificationSettingsScreen() {
   const theme = getFullPalette(colors);
   const styles = getStyles(theme);
   const [settings, setSettings] = useState<NotificationSettings>(DEFAULT_NOTIFICATION_SETTINGS);
+  const [showMorningPicker, setShowMorningPicker] = useState(false);
   const [showHealthPicker, setShowHealthPicker] = useState(false);
   const [showTrainingPicker, setShowTrainingPicker] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -59,7 +60,10 @@ export default function NotificationSettingsScreen() {
   }
 
   async function handleSave() {
-    if (settings.healthReminderEnabled || settings.trainingReminderEnabled || settings.nutritionReminderEnabled) {
+    if (
+      settings.morningReminderEnabled || settings.healthReminderEnabled ||
+      settings.trainingReminderEnabled || settings.nutritionReminderEnabled
+    ) {
       const granted = await requestNotificationPermissions();
       if (!granted) {
         Alert.alert(
@@ -81,6 +85,50 @@ export default function NotificationSettingsScreen() {
         <Text style={styles.caption}>Mitteilungen</Text>
         <Text style={styles.title}>Erinnerungen</Text>
       </View>
+
+      {/* Morgen-Check */}
+      <Card style={styles.section}>
+        <View style={styles.rowHeader}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cardTitle}>Morgen-Check</Text>
+            <Text style={styles.cardDesc}>
+              Erinnert dich kurz nach dem Aufstehen an HRV, Stimmung und Tags.
+            </Text>
+          </View>
+          <Switch
+            value={settings.morningReminderEnabled}
+            onValueChange={v => update('morningReminderEnabled', v)}
+            trackColor={{ false: theme.border, true: theme.blue }}
+          />
+        </View>
+
+        {settings.morningReminderEnabled && (
+          <View style={styles.timeRow}>
+            <Text style={styles.rowLabel}>Uhrzeit</Text>
+            <TouchableOpacity style={styles.timeBtn} onPress={() => setShowMorningPicker(true)} activeOpacity={0.7}>
+              <Text style={styles.timeBtnText}>
+                {formatTime(settings.morningReminderHour, settings.morningReminderMinute)}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {showMorningPicker && (
+          <DateTimePicker
+            value={timeToDate(settings.morningReminderHour, settings.morningReminderMinute)}
+            mode="time"
+            is24Hour
+            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+            onChange={(_, date) => {
+              if (Platform.OS !== 'ios') setShowMorningPicker(false);
+              if (date) {
+                update('morningReminderHour', date.getHours());
+                update('morningReminderMinute', date.getMinutes());
+              }
+            }}
+          />
+        )}
+      </Card>
 
       {/* Health-Erinnerung */}
       <Card style={styles.section}>

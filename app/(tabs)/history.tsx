@@ -1,21 +1,29 @@
 // app/(tabs)/history.tsx
-// History Screen — Theme-aware, SVG charts, Oura-Stil
+// Verlauf. Auf constants/design.ts und components/Card.tsx umgestellt:
+// ein Kartenstil, eine Schriftskala, Abstände aus `space`.
+//
+// Farben: Die acht metrikspezifischen Farben (#818CF8, #C084FC, #60A5FA …) sind entfallen.
+// Jede Metrik hat ohnehin ihre eigene Karte mit Titel — die Farbe trug keine Information.
+// Kurven zeichnen im Theme-Akzent, die drei Statusfarben zeigen nur noch gut/mittel/schlecht
+// an den Tageswerten. Datenladen und Berechnungen sind unverändert.
 
 import BackButton from '@/components/BackButton';
+import { Card } from '@/components/Card';
+import { EmptyState } from '@/components/EmptyState';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useRef, useState } from 'react';
 import {
-  Alert, Animated, LayoutChangeEvent, ScrollView, Text,
+  Alert, Animated, LayoutChangeEvent, ScrollView, StyleSheet, Text,
   TouchableOpacity, View,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import Svg, { Circle, Line, Polyline, Text as SvgText } from 'react-native-svg';
-import { useLanguage } from '../../constants/LanguageContext';
+import { radius, space, statusColors, type } from '../../constants/design';
 import { getFullPalette, useAppTheme } from '../../constants/ThemeContext';
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// ─── Typen ────────────────────────────────────────────────────────────────────
 interface DayData {
   date:         string;
   label:        string; // DD.MM
@@ -34,19 +42,27 @@ interface DayData {
 type MetricKey = Exclude<keyof Omit<DayData, 'date' | 'label'>, 'workouts' | 'kcal'>;
 type Range = 7 | 14 | 30 | 90;
 
-// ─── Metrics config ───────────────────────────────────────────────────────────
-const METRICS: { key: MetricKey; label: string; color: string; emoji: string; unit?: string }[] = [
-  { key: 'perfScore',    label: 'Performance',   color: '#818CF8', emoji: '⚡', unit: 'pts' },
-  { key: 'workoutScore', label: 'Training',      color: '#C084FC', emoji: '🏋️', unit: 'pts' },
-  { key: 'sleepScore',   label: 'Schlaf Score',  color: '#60A5FA', emoji: '😴', unit: 'pts' },
-  { key: 'sleepHours',   label: 'Schlafdauer',   color: '#818CF8', emoji: '🌙', unit: 'h'   },
-  { key: 'hrv',          label: 'HRV',           color: '#4ADE80', emoji: '💓', unit: 'ms'  },
-  { key: 'restingHR',    label: 'Ruhepuls',      color: '#F87171', emoji: '❤️', unit: 'bpm' },
-  { key: 'battLevel',    label: 'Energie',       color: '#FBBF24', emoji: '🔋', unit: '%'   },
-  { key: 'recovery',     label: 'Erholung',      color: '#34D399', emoji: '🧘', unit: 'pts' },
+const METRICS: { key: MetricKey; label: string; unit: string }[] = [
+  { key: 'perfScore',    label: 'Performance',  unit: 'Pkt' },
+  { key: 'workoutScore', label: 'Training',     unit: 'Pkt' },
+  { key: 'sleepScore',   label: 'Sleep Score',  unit: 'Pkt' },
+  { key: 'sleepHours',   label: 'Schlafdauer',  unit: 'h'   },
+  { key: 'hrv',          label: 'HRV',          unit: 'ms'  },
+  { key: 'restingHR',    label: 'Ruhepuls',     unit: 'bpm' },
+  { key: 'battLevel',    label: 'Energie',      unit: '%'   },
+  { key: 'recovery',     label: 'Erholung',     unit: 'Pkt' },
 ];
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+const METRIC_LABEL: Record<MetricKey, string> = METRICS.reduce(
+  (acc, m) => ({ ...acc, [m.key]: m.label }),
+  {} as Record<MetricKey, string>,
+);
+const METRIC_UNIT: Record<MetricKey, string> = METRICS.reduce(
+  (acc, m) => ({ ...acc, [m.key]: m.unit }),
+  {} as Record<MetricKey, string>,
+);
+
+// ─── Hilfsfunktionen ──────────────────────────────────────────────────────────
 function dateLabel(iso: string): string {
   const d = new Date(iso);
   return `${d.getDate()}.${d.getMonth() + 1}`;
@@ -56,33 +72,65 @@ function dayKey(iso: string): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
-// ─── Mini Line Chart (interaktiv: Finger über Chart ziehen zeigt Wert + Datum) ──
-function MiniChart({ data, dates, color, isDark, lang, unit }: {
+/** Gut/mittel/schlecht je Metrik. Die Schwellen sind unverändert. */
+function metricStatus(key: MetricKey, value: number, isDark: boolean): string {
+  const c = statusColors(isDark);
+  switch (key) {
+    case 'sleepHours':
+      return value >= 7 ? c.good : value >= 6 ? c.mid : c.bad;
+    case 'sleepScore':
+    case 'perfScore':
+    case 'workoutScore':
+    case 'recovery':
+      return value >= 70 ? c.good : value >= 45 ? c.mid : c.bad;
+    case 'hrv':
+      return value >= 50 ? c.good : value >= 35 ? c.mid : c.bad;
+    case 'restingHR':
+      return value <= 60 ? c.good : value <= 70 ? c.mid : c.bad;
+    case 'battLevel':
+      return value >= 65 ? c.good : value >= 35 ? c.mid : c.bad;
+    default:
+      return c.good;
+  }
+}
+
+/** Gesamtfarbe für den Tag, basierend auf Performance/Erholung/Schlaf. */
+function dayStatus(day: DayData, isDark: boolean, fallback: string): string {
+  const score = day.perfScore ?? day.recovery ?? day.sleepScore ?? day.battLevel ?? null;
+  if (score == null) return fallback;
+  const c = statusColors(isDark);
+  return score >= 70 ? c.good : score >= 45 ? c.mid : c.bad;
+}
+
+// ─── Diagramm (Finger über die Kurve ziehen zeigt Wert und Datum) ─────────────
+function MiniChart({ data, dates, color, cardBg, gridColor, labelColor, unit }: {
   data: (number | null)[];
   dates: string[];
   color: string;
-  isDark: boolean;
-  lang: string;
+  cardBg: string;
+  gridColor: string;
+  labelColor: string;
   unit?: string;
 }) {
   const H = 90; const PAD_TOP = 10; const PAD_BOTTOM = 10; const PAD_L = 34; const PAD_R = 10;
   const [chartW, setChartW] = useState(0);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
   const valid = data.filter(v => v !== null) as number[];
-  const textMuted = isDark ? 'rgba(245,240,238,0.4)' : 'rgba(26,18,9,0.4)';
 
   function onLayout(e: LayoutChangeEvent) {
     const w = e.nativeEvent.layout.width;
     if (w > 0 && Math.abs(w - chartW) > 0.5) setChartW(w);
   }
 
-  if (valid.length < 2) return (
-    <View onLayout={onLayout} style={{ height: H, alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ color: isDark ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.2)', fontSize: 12 }}>
-        {lang === 'en' ? 'Not enough data' : 'Noch zu wenig Daten'}
-      </Text>
-    </View>
-  );
+  if (valid.length < 2) {
+    return (
+      <View onLayout={onLayout} style={{ height: H, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ ...type.caption, color: labelColor }}>
+          Noch zu wenig Daten für eine Kurve
+        </Text>
+      </View>
+    );
+  }
 
   const CW = chartW || 280;
   const min = Math.min(...valid);
@@ -96,7 +144,6 @@ function MiniChart({ data, dates, color, isDark, lang, unit }: {
   }));
   const validPts = pts.filter(p => p.y !== null) as { x: number; y: number }[];
   const poly = validPts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
   const fmt = (v: number) => Number.isInteger(v) ? `${v}` : v.toFixed(1);
 
   function nearestIndexForX(x: number): number {
@@ -129,7 +176,7 @@ function MiniChart({ data, dates, color, isDark, lang, unit }: {
   const activeValue = activeIdx !== null ? data[activeIdx] : null;
   const activeDate = activeIdx !== null ? dates[activeIdx] : null;
 
-  const tooltipW = 96;
+  const tooltipW = 100;
   const tooltipX = active ? Math.min(Math.max(active.x - tooltipW / 2, 0), Math.max(0, CW - tooltipW)) : 0;
 
   return (
@@ -140,8 +187,8 @@ function MiniChart({ data, dates, color, isDark, lang, unit }: {
             <Line key={f} x1={PAD_L} y1={PAD_TOP + plotH * f} x2={CW - PAD_R} y2={PAD_TOP + plotH * f}
               stroke={gridColor} strokeWidth={1} />
           ))}
-          <SvgText x={PAD_L - 6} y={PAD_TOP + 4} fontSize={9} fill={textMuted} textAnchor="end">{fmt(max)}</SvgText>
-          <SvgText x={PAD_L - 6} y={PAD_TOP + plotH + 4} fontSize={9} fill={textMuted} textAnchor="end">{fmt(min)}</SvgText>
+          <SvgText x={PAD_L - 6} y={PAD_TOP + 4} fontSize={9} fill={labelColor} textAnchor="end">{fmt(max)}</SvgText>
+          <SvgText x={PAD_L - 6} y={PAD_TOP + plotH + 4} fontSize={9} fill={labelColor} textAnchor="end">{fmt(min)}</SvgText>
           {validPts.length > 1 && (
             <Polyline points={poly} fill="none" stroke={color} strokeWidth={2.5}
               strokeLinecap="round" strokeLinejoin="round" />
@@ -149,7 +196,7 @@ function MiniChart({ data, dates, color, isDark, lang, unit }: {
           {pts.map((p, i) => p.y !== null ? (
             <Circle key={i} cx={p.x} cy={p.y}
               r={i === pts.length - 1 && activeIdx === null ? 5 : 3}
-              fill={i === pts.length - 1 && activeIdx === null ? color : (isDark ? '#1C1917' : '#fff')}
+              fill={i === pts.length - 1 && activeIdx === null ? color : cardBg}
               stroke={color} strokeWidth={2}
               opacity={activeIdx !== null && i !== activeIdx ? 0.35 : 1} />
           ) : null)}
@@ -157,21 +204,21 @@ function MiniChart({ data, dates, color, isDark, lang, unit }: {
             <>
               <Line x1={active.x} y1={PAD_TOP} x2={active.x} y2={PAD_TOP + plotH}
                 stroke={color} strokeWidth={1} strokeDasharray="3,3" opacity={0.6} />
-              <Circle cx={active.x} cy={active.y!} r={6} fill={color} stroke={isDark ? '#1C1917' : '#fff'} strokeWidth={2} />
+              <Circle cx={active.x} cy={active.y!} r={6} fill={color} stroke={cardBg} strokeWidth={2} />
             </>
           )}
         </Svg>
         {active && activeValue !== null && (
           <View pointerEvents="none" style={{
             position: 'absolute', left: tooltipX, top: 0, width: tooltipW,
-            backgroundColor: isDark ? '#2A2622' : '#1A1209', borderRadius: 10,
-            paddingHorizontal: 8, paddingVertical: 6, alignItems: 'center',
+            backgroundColor: color, borderRadius: radius.card,
+            paddingHorizontal: space.sm, paddingVertical: space.xs, alignItems: 'center',
           }}>
-            <Text style={{ fontSize: 12, fontWeight: '800', color: '#fff' }}>
+            <Text style={{ ...type.label, fontWeight: '600', color: '#fff' }}>
               {Number.isInteger(activeValue) ? activeValue : activeValue.toFixed(1)}{unit ? ` ${unit}` : ''}
             </Text>
-            <Text style={{ fontSize: 9, color: 'rgba(255,255,255,0.6)', marginTop: 1 }}>
-              {activeDate ? new Date(activeDate).toLocaleDateString(lang === 'en' ? 'en-GB' : 'de-DE', { day: 'numeric', month: 'short' }) : ''}
+            <Text style={{ ...type.caption, color: 'rgba(255,255,255,0.75)' }}>
+              {activeDate ? new Date(activeDate).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' }) : ''}
             </Text>
           </View>
         )}
@@ -180,36 +227,17 @@ function MiniChart({ data, dates, color, isDark, lang, unit }: {
   );
 }
 
-// ─── Main Screen ──────────────────────────────────────────────────────────────
+// ─── Screen ───────────────────────────────────────────────────────────────────
 export default function HistoryScreen() {
   const { colors } = useAppTheme();
-  const { t, lang } = useLanguage();
-  const metricLabel: Record<MetricKey, { de: string; en: string }> = {
-    perfScore:    { de: 'Performance',  en: 'Performance' },
-    workoutScore: { de: 'Training',     en: 'Training' },
-    sleepScore:   { de: 'Schlaf Score', en: 'Sleep Score' },
-    sleepHours:   { de: 'Schlafdauer',  en: 'Sleep Duration' },
-    hrv:          { de: 'HRV',          en: 'HRV' },
-    restingHR:    { de: 'Ruhepuls',     en: 'Resting HR' },
-    battLevel:    { de: 'Energie',      en: 'Energy' },
-    recovery:     { de: 'Erholung',     en: 'Recovery' },
-  };
-  const ml = (key: MetricKey) => lang === 'en' ? metricLabel[key].en : metricLabel[key].de;
-  const [days,     setDays]    = useState<DayData[]>([]);
-  const [selected, setSelected]= useState<MetricKey[]>(['perfScore', 'sleepScore', 'hrv']);
-  const [range,    setRange]   = useState<Range>(14);
-  const [loaded,   setLoaded]  = useState(false);
-  const fade = useRef(new Animated.Value(0)).current;
+  const theme = getFullPalette(colors);
+  const s = styles(theme);
 
-  const theme      = getFullPalette(colors);
-  const isDark     = colors.isDark;
-  const bg         = colors.bg;
-  const card       = colors.card;
-  const cardAlt    = colors.cardSecondary;
-  const border     = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)';
-  const text       = isDark ? '#F5F0EE' : '#1A1209';
-  const textMuted  = isDark ? 'rgba(245,240,238,0.45)' : 'rgba(26,18,9,0.45)';
-  const textDim    = isDark ? 'rgba(245,240,238,0.22)' : 'rgba(26,18,9,0.22)';
+  const [days, setDays] = useState<DayData[]>([]);
+  const [selected, setSelected] = useState<MetricKey[]>(['perfScore', 'sleepScore', 'hrv']);
+  const [range, setRange] = useState<Range>(14);
+  const [loaded, setLoaded] = useState(false);
+  const fade = useRef(new Animated.Value(0)).current;
 
   const load = useCallback(async () => {
     const map: Record<string, DayData> = {};
@@ -218,14 +246,14 @@ export default function HistoryScreen() {
       if (!map[key]) map[key] = { date: iso, label: dateLabel(iso) };
     };
 
-    // Checkin / Performance
+    // Check-in / Performance — wird nicht mehr geschrieben, Altbestand bleibt lesbar.
     const rc = await AsyncStorage.getItem('checkinHistory');
     if (rc) JSON.parse(rc).forEach((e: any) => {
       const k = dayKey(e.date); ensure(k, e.date);
       map[k].perfScore = e.score;
     });
 
-    // Sleep
+    // Schlaf
     const rs = await AsyncStorage.getItem('sleepHistory');
     if (rs) JSON.parse(rs).forEach((e: any) => {
       const k = dayKey(e.date); ensure(k, e.date);
@@ -234,7 +262,7 @@ export default function HistoryScreen() {
       map[k].hrv         = e.hrv || undefined;
     });
 
-    // Health (stride_health_history)
+    // Gesundheit
     const rh = await AsyncStorage.getItem('stride_health_history');
     if (rh) JSON.parse(rh).forEach((e: any) => {
       const k = dayKey(e.date); ensure(k, e.date);
@@ -244,14 +272,14 @@ export default function HistoryScreen() {
       if (e.recoveryScore) map[k].recovery   = e.recoveryScore;
     });
 
-    // Battery
+    // Energie
     const rb = await AsyncStorage.getItem('batteryHistory');
     if (rb) JSON.parse(rb).forEach((e: any) => {
       const k = dayKey(e.date); ensure(k, e.date);
       map[k].battLevel = e.level;
     });
 
-    // Workouts
+    // Trainings
     const rw = await AsyncStorage.getItem('workouts');
     if (rw) JSON.parse(rw).forEach((w: any) => {
       const k = dayKey(w.date); ensure(k, w.date);
@@ -285,253 +313,226 @@ export default function HistoryScreen() {
 
   async function clearHistory() {
     Alert.alert(
-      lang === 'en' ? 'Delete history?' : 'Verlauf löschen?',
-      lang === 'en' ? 'This cannot be undone.' : 'Kann nicht rückgängig gemacht werden.',
+      'Verlauf löschen?',
+      'Schlaf, Trainings-Scores und Energie-Verlauf werden dauerhaft entfernt. Das lässt sich nicht rückgängig machen.',
       [
-      { text: t('cancel'), style: 'cancel' },
-      { text: t('delete'), style: 'destructive', onPress: async () => {
-        await AsyncStorage.multiRemove(['checkinHistory','sleepHistory','workoutHistory','batteryHistory']);
-        setDays([]);
-      }},
-    ]);
+        { text: 'Abbrechen', style: 'cancel' },
+        {
+          text: 'Löschen', style: 'destructive', onPress: async () => {
+            await AsyncStorage.multiRemove(['checkinHistory', 'sleepHistory', 'workoutHistory', 'batteryHistory']);
+            setDays([]);
+          },
+        },
+      ]);
   }
 
   const ranged = days.slice(-range);
 
-  // Summary stats — computed over the currently selected period (ranged), not the full history
-  const rangedAvg = (key: 'perfScore' | 'workoutScore' | 'sleepScore' | 'sleepHours' | 'hrv' | 'restingHR' | 'battLevel' | 'recovery', decimals = 0) => {
+  // Kennzahlen über den gewählten Zeitraum, nicht über die ganze Historie.
+  const rangedAvg = (key: MetricKey, decimals = 0) => {
     const v = ranged.filter(d => d[key]).map(d => d[key] as number);
     if (!v.length) return null;
     const factor = 10 ** decimals;
     return Math.round((v.reduce((a, b) => a + b, 0) / v.length) * factor) / factor;
   };
-  const rangedWorkouts = ranged.reduce((s, d) => s + (d.workouts ?? 0), 0);
+  const rangedWorkouts = ranged.reduce((sum, d) => sum + (d.workouts ?? 0), 0);
   const rAvgPerf = rangedAvg('perfScore');
   const rAvgSleepScore = rangedAvg('sleepScore');
   const rAvgHRV = rangedAvg('hrv');
 
-  // Feste Übersicht statt konfigurierbarer Kacheln — dieselben vier, die bisher
-  // standardmäßig sichtbar waren.
-  const tiles: { id: string; label: string; value: string; color: string }[] = [
-    { id: 'workouts',   label: 'Trainings',    value: rangedWorkouts.toString(), color: colors.accent },
-    { id: 'perfScore',  label: 'Ø Performance', value: rAvgPerf !== null ? `${rAvgPerf}` : '—', color: '#818CF8' },
-    { id: 'sleepScore', label: 'Ø Sleep Score', value: rAvgSleepScore !== null ? `${rAvgSleepScore}` : '—', color: '#60A5FA' },
-    { id: 'hrv',        label: 'Ø HRV',         value: rAvgHRV !== null ? `${rAvgHRV}ms` : '—', color: '#4ADE80' },
+  const tiles = [
+    { id: 'workouts',   label: 'Trainings',     value: rangedWorkouts > 0 ? `${rangedWorkouts}` : '–' },
+    { id: 'perfScore',  label: 'Ø Performance', value: rAvgPerf !== null ? `${rAvgPerf}` : '–' },
+    { id: 'sleepScore', label: 'Ø Sleep Score', value: rAvgSleepScore !== null ? `${rAvgSleepScore}` : '–' },
+    { id: 'hrv',        label: 'Ø HRV',         value: rAvgHRV !== null ? `${rAvgHRV}` : '–' },
   ];
 
-  const cardStyle = { backgroundColor: card, borderRadius: 20, padding: 20, marginBottom: 12, ...theme.shadow };
-
-  if (!loaded) return (
-    <View style={{ flex: 1, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ color: textMuted }}>{t('loading')}</Text>
-    </View>
-  );
+  if (!loaded) {
+    return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
+  }
 
   return (
-    <View style={{ flex: 1, backgroundColor: bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 120 }}>
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.scroll}>
         <Animated.View style={{ opacity: fade }}>
 
           <BackButton />
 
-          {/* ── Header ── */}
-          <View style={{ marginBottom: 24 }}>
-            <Text style={{ fontSize: 11, color: textDim, fontWeight: '600', letterSpacing: 2, textTransform: 'uppercase', marginBottom: 6 }}>
-              {new Date().toLocaleDateString(lang === 'en' ? 'en-US' : 'de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}
+          <View style={s.header}>
+            <Text style={s.caption}>
+              {new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}
             </Text>
-            <Text style={{ fontSize: 30, fontWeight: '800', color: text, letterSpacing: -0.8 }}>{lang === 'en' ? 'History' : 'Verlauf'}</Text>
+            <Text style={s.title}>Verlauf</Text>
           </View>
 
-          {/* ── Summary ── */}
-          <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: textDim, marginBottom: 10 }}>
-            {`Übersicht · letzte ${range} Tage`}
-          </Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
-            {tiles.map(tile => (
-              <View key={tile.id} style={{ flexBasis: '22%' as any, flexGrow: 1, backgroundColor: card, borderRadius: 16, padding: 12, alignItems: 'center', ...theme.shadow }}>
-                <Text style={{ fontSize: 18, fontWeight: '800', color: tile.color, letterSpacing: -0.5 }}>{tile.value}</Text>
-                <Text style={{ fontSize: 9, color: textDim, textTransform: 'uppercase', letterSpacing: 0.8, marginTop: 4, textAlign: 'center', fontWeight: '600' }}>{tile.label}</Text>
-              </View>
-            ))}
-          </View>
-
-          {/* ── Range Selector ── */}
-          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
-            {([7, 14, 30, 90] as Range[]).map(r => (
-              <TouchableOpacity key={r} onPress={() => setRange(r)}
-                style={{ flex: 1, paddingVertical: 9, borderRadius: 12, alignItems: 'center',
-                  backgroundColor: range === r ? colors.accent : card,
-                  borderWidth: 1, borderColor: range === r ? colors.accent : border }}>
-                <Text style={{ fontSize: 12, fontWeight: '700', color: range === r ? '#fff' : textMuted }}>
-                  {r}{lang === 'en' ? 'D' : 'T'}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* ── Metric Selector ── */}
-          <View style={cardStyle}>
-            <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: textDim, marginBottom: 12 }}>{lang === 'en' ? 'Metrics' : 'Metriken'}</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {METRICS.map(m => {
-                const active = selected.includes(m.key);
-                return (
-                  <TouchableOpacity key={m.key} onPress={() => toggleMetric(m.key)}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6,
-                      paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20,
-                      backgroundColor: active ? m.color + '20' : cardAlt,
-                      borderWidth: 1, borderColor: active ? m.color : border }}>
-                    <Text style={{ fontSize: 12 }}>{m.emoji}</Text>
-                    <Text style={{ fontSize: 12, fontWeight: '600', color: active ? m.color : textMuted }}>{ml(m.key)}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* ── Charts per selected metric ── */}
-          {selected.map(key => {
-            const m = METRICS.find(x => x.key === key)!;
-            const vals = ranged.map(d => {
-              const v = d[key] as number | undefined;
-              return v !== undefined && v > 0 ? v : null;
-            });
-            const nonNull = vals.filter(v => v !== null) as number[];
-            const avg  = nonNull.length ? Math.round(nonNull.reduce((a,b)=>a+b)/nonNull.length * 10) / 10 : null;
-            const best = nonNull.length ? Math.max(...nonNull) : null;
-            const latest = [...vals].reverse().find(v => v !== null) ?? null;
-
-            return (
-              <View key={key} style={[cardStyle, { borderTopWidth: 3, borderTopColor: m.color }]}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
-                  <View>
-                    <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: m.color, marginBottom: 4 }}>
-                      {m.emoji} {ml(m.key)}
-                    </Text>
-                    {latest !== null && (
-                      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}>
-                        <Text style={{ fontSize: 28, fontWeight: '800', color: text, letterSpacing: -1 }}>{latest}</Text>
-                        <Text style={{ fontSize: 12, color: textMuted }}>{m.unit}</Text>
-                      </View>
-                    )}
-                  </View>
-                  <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                    {avg !== null && (
-                      <View style={{ backgroundColor: m.color + '18', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 }}>
-                        <Text style={{ fontSize: 11, color: m.color, fontWeight: '700' }}>Ø {avg} {m.unit}</Text>
-                      </View>
-                    )}
-                    {best !== null && (
-                      <Text style={{ fontSize: 11, color: textDim }}>Max {best} {m.unit}</Text>
-                    )}
-                  </View>
-                </View>
-
-                <MiniChart data={vals} dates={ranged.map(d => d.date)} color={m.color} isDark={isDark} lang={lang} unit={m.unit} />
-
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
-                  <Text style={{ fontSize: 10, color: textDim }}>{ranged[0]?.label ?? ''}</Text>
-                  <Text style={{ fontSize: 10, color: textDim }}>{t('today')}</Text>
-                </View>
-              </View>
-            );
-          })}
-
-          {/* ── Daily Overview (grouped by day) ── */}
-          {ranged.length > 0 && (
+          {days.length === 0 ? (
+            <EmptyState
+              title="Noch kein Verlauf"
+              description="Sobald Schlaf, Morgen-Checks oder Trainings vorliegen, entsteht hier deine Kurve. Ein Tag reicht für den Anfang."
+              actionLabel="Zur Startseite"
+              onAction={() => router.push('/' as any)}
+            />
+          ) : (
             <>
-              <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: textDim, marginBottom: 10, marginTop: 4 }}>
-                {lang === 'en' ? 'Daily Overview' : 'Tagesübersicht'}
-              </Text>
-              {[...ranged].reverse().map((day) => {
-                const statusCol = dayStatusColor(day, textDim);
-                const weekday = new Date(day.date).toLocaleDateString(lang === 'en' ? 'en-US' : 'de-DE', { weekday: 'short' });
-                const rows: { key: MetricKey; value: number }[] = [
-                  ...(day.sleepHours ? [{ key: 'sleepHours' as MetricKey, value: day.sleepHours }] : []),
-                  ...(day.hrv ? [{ key: 'hrv' as MetricKey, value: day.hrv }] : []),
-                  ...(day.restingHR ? [{ key: 'restingHR' as MetricKey, value: day.restingHR }] : []),
-                  ...(day.battLevel ? [{ key: 'battLevel' as MetricKey, value: day.battLevel }] : []),
-                  ...(day.recovery ? [{ key: 'recovery' as MetricKey, value: day.recovery }] : []),
-                ];
+              {/* Übersicht */}
+              <Text style={s.sectionLabel}>Übersicht · letzte {range} Tage</Text>
+              <View style={s.tileRow}>
+                {tiles.map(tile => (
+                  <Card key={tile.id} padding="sm" style={s.tile}>
+                    <Text style={s.tileValue}>{tile.value}</Text>
+                    <Text style={s.tileLabel}>{tile.label}</Text>
+                  </Card>
+                ))}
+              </View>
+
+              {/* Zeitraum */}
+              <View style={s.rangeRow}>
+                {([7, 14, 30, 90] as Range[]).map(r => (
+                  <TouchableOpacity
+                    key={r}
+                    onPress={() => setRange(r)}
+                    activeOpacity={0.7}
+                    style={[s.rangeBtn, range === r && s.rangeBtnActive]}
+                  >
+                    <Text style={[s.rangeText, range === r && s.rangeTextActive]}>{r} Tage</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Metriken */}
+              <Card style={s.card}>
+                <Text style={s.cardTitle}>Metriken</Text>
+                <View style={s.chipWrap}>
+                  {METRICS.map(m => {
+                    const active = selected.includes(m.key);
+                    return (
+                      <TouchableOpacity
+                        key={m.key}
+                        onPress={() => toggleMetric(m.key)}
+                        activeOpacity={0.7}
+                        style={[s.chip, active && s.chipActive]}
+                      >
+                        <Text style={[s.chipText, active && s.chipTextActive]}>{m.label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </Card>
+
+              {/* Je gewählter Metrik ein Diagramm */}
+              {selected.map(key => {
+                const unit = METRIC_UNIT[key];
+                const vals = ranged.map(d => {
+                  const v = d[key] as number | undefined;
+                  return v !== undefined && v > 0 ? v : null;
+                });
+                const nonNull = vals.filter(v => v !== null) as number[];
+                const avg = nonNull.length ? Math.round(nonNull.reduce((a, b) => a + b) / nonNull.length * 10) / 10 : null;
+                const best = nonNull.length ? Math.max(...nonNull) : null;
+                const latest = [...vals].reverse().find(v => v !== null) ?? null;
+
                 return (
-                  <View key={day.date} style={{ backgroundColor: card, borderRadius: 18,
-                    borderLeftWidth: 4, borderLeftColor: statusCol, padding: 16, marginBottom: 10, ...theme.shadow }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                        <Text style={{ fontSize: 17, fontWeight: '800', color: text, letterSpacing: -0.3 }}>{weekday}</Text>
-                        <Text style={{ fontSize: 13, fontWeight: '600', color: textMuted }}>{day.label}</Text>
-                      </View>
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
-                        {day.workoutScore ? (
-                          <View style={{ backgroundColor: '#C084FC20', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12 }}>
-                            <Text style={{ fontSize: 11, color: '#C084FC', fontWeight: '700' }}>🏋️ {day.workoutScore}</Text>
+                  <Card key={key} style={s.card}>
+                    <View style={s.metricHead}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.cardTitle}>{METRIC_LABEL[key]}</Text>
+                        {latest !== null ? (
+                          <View style={s.valueRow}>
+                            <Text style={s.metricValue}>{latest}</Text>
+                            <Text style={s.metricUnit}>{unit}</Text>
                           </View>
-                        ) : null}
-                        {day.perfScore ? (
-                          <View style={{ backgroundColor: statusCol + '20', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12 }}>
-                            <Text style={{ fontSize: 11, color: statusCol, fontWeight: '700' }}>⚡ {day.perfScore}</Text>
-                          </View>
-                        ) : null}
+                        ) : (
+                          <Text style={s.metricMissing}>Kein Wert im Zeitraum</Text>
+                        )}
                       </View>
+                      {avg !== null && (
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <Text style={s.metricAside}>Ø {avg} {unit}</Text>
+                          {best !== null && <Text style={s.metricAsideDim}>Max {best} {unit}</Text>}
+                        </View>
+                      )}
                     </View>
-                    {rows.length > 0 ? (
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-                        {rows.map(({ key, value }) => {
-                          const m = METRICS.find(x => x.key === key)!;
-                          const col = metricStatusColor(key, value);
-                          return (
-                            <View key={key} style={{ minWidth: 72 }}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                                <Text style={{ fontSize: 12 }}>{m.emoji}</Text>
-                                <Text style={{ fontSize: 15, fontWeight: '800', color: col }}>
-                                  {key === 'sleepHours' ? value.toFixed(1) : value}
-                                  <Text style={{ fontSize: 10, fontWeight: '600', color: textDim }}> {m.unit}</Text>
-                                </Text>
-                              </View>
-                              <Text style={{ fontSize: 9, color: textDim, textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 1 }}>{ml(key)}</Text>
-                            </View>
-                          );
-                        })}
-                        {day.workouts ? (
-                          <View style={{ minWidth: 72 }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                              <Text style={{ fontSize: 12 }}>🏋️</Text>
-                              <Text style={{ fontSize: 15, fontWeight: '800', color: colors.accent }}>{day.workouts}×</Text>
-                            </View>
-                            <Text style={{ fontSize: 9, color: textDim, textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 1 }}>
-                              {lang === 'en' ? 'Workout' : 'Training'}
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-                    ) : (
-                      <Text style={{ fontSize: 12, color: textDim }}>{lang === 'en' ? 'No metrics logged' : 'Keine Werte erfasst'}</Text>
-                    )}
-                  </View>
+
+                    <MiniChart
+                      data={vals}
+                      dates={ranged.map(d => d.date)}
+                      color={theme.blue}
+                      cardBg={colors.card}
+                      gridColor={theme.borderLight}
+                      labelColor={theme.textTertiary}
+                      unit={unit}
+                    />
+
+                    <View style={s.chartAxis}>
+                      <Text style={s.axisText}>{ranged[0]?.label ?? ''}</Text>
+                      <Text style={s.axisText}>heute</Text>
+                    </View>
+                  </Card>
                 );
               })}
+
+              {/* Tagesübersicht */}
+              {ranged.length > 0 && (
+                <>
+                  <Text style={s.sectionLabel}>Tagesübersicht</Text>
+                  {[...ranged].reverse().map(day => {
+                    const statusCol = dayStatus(day, colors.isDark, theme.textTertiary);
+                    const weekday = new Date(day.date).toLocaleDateString('de-DE', { weekday: 'short' });
+                    const rows: { key: MetricKey; value: number }[] = [
+                      ...(day.sleepHours ? [{ key: 'sleepHours' as MetricKey, value: day.sleepHours }] : []),
+                      ...(day.hrv ? [{ key: 'hrv' as MetricKey, value: day.hrv }] : []),
+                      ...(day.restingHR ? [{ key: 'restingHR' as MetricKey, value: day.restingHR }] : []),
+                      ...(day.battLevel ? [{ key: 'battLevel' as MetricKey, value: day.battLevel }] : []),
+                      ...(day.recovery ? [{ key: 'recovery' as MetricKey, value: day.recovery }] : []),
+                    ];
+                    return (
+                      <Card key={day.date} style={[s.card, { borderLeftWidth: 3, borderLeftColor: statusCol }]}>
+                        <View style={s.dayHead}>
+                          <View style={s.valueRow}>
+                            <Text style={s.dayWeekday}>{weekday}</Text>
+                            <Text style={s.dayDate}>{day.label}</Text>
+                          </View>
+                          <View style={s.badgeRow}>
+                            {day.workoutScore ? (
+                              <Text style={s.badgeText}>Training {day.workoutScore}</Text>
+                            ) : null}
+                            {day.perfScore ? (
+                              <Text style={[s.badgeText, { color: statusCol }]}>Score {day.perfScore}</Text>
+                            ) : null}
+                          </View>
+                        </View>
+
+                        {rows.length > 0 || day.workouts ? (
+                          <View style={s.dayStats}>
+                            {rows.map(({ key, value }) => (
+                              <View key={key} style={s.dayStat}>
+                                <Text style={[s.dayStatValue, { color: metricStatus(key, value, colors.isDark) }]}>
+                                  {key === 'sleepHours' ? value.toFixed(1) : value}
+                                  <Text style={s.dayStatUnit}> {METRIC_UNIT[key]}</Text>
+                                </Text>
+                                <Text style={s.dayStatLabel}>{METRIC_LABEL[key]}</Text>
+                              </View>
+                            ))}
+                            {day.workouts ? (
+                              <View style={s.dayStat}>
+                                <Text style={s.dayStatValue}>{day.workouts}×</Text>
+                                <Text style={s.dayStatLabel}>Training</Text>
+                              </View>
+                            ) : null}
+                          </View>
+                        ) : (
+                          <Text style={s.dayEmpty}>An diesem Tag wurde nichts erfasst.</Text>
+                        )}
+                      </Card>
+                    );
+                  })}
+                </>
+              )}
+
+              <TouchableOpacity onPress={clearHistory} activeOpacity={0.7} style={s.clearBtn}>
+                <Text style={s.clearText}>Verlauf löschen</Text>
+              </TouchableOpacity>
             </>
-          )}
-
-          {days.length === 0 && (
-            <View style={[cardStyle, { alignItems: 'center', paddingVertical: 48 }]}>
-              <Text style={{ fontSize: 40, marginBottom: 12 }}>📊</Text>
-              <Text style={{ fontSize: 16, fontWeight: '700', color: text, marginBottom: 6 }}>{lang === 'en' ? 'No data yet' : 'Noch keine Daten'}</Text>
-              <Text style={{ fontSize: 13, color: textMuted, textAlign: 'center' }}>
-                {lang === 'en' ? 'Log sleep, check-ins and workouts to see your history here.' : 'Trage Schlaf, Check-in und Training ein um hier deinen Verlauf zu sehen.'}
-              </Text>
-            </View>
-          )}
-
-          {/* ── Clear Button ── */}
-          {days.length > 0 && (
-            <TouchableOpacity onPress={clearHistory}
-              style={{ paddingVertical: 14, alignItems: 'center', borderRadius: 16,
-                backgroundColor: isDark ? 'rgba(248,113,113,0.1)' : '#FFF0F0',
-                borderWidth: 1, borderColor: isDark ? 'rgba(248,113,113,0.2)' : '#FECACA',
-                marginBottom: 8 }}>
-              <Text style={{ color: '#F87171', fontSize: 13, fontWeight: '600' }}>{lang === 'en' ? 'Delete History' : 'Verlauf löschen'}</Text>
-            </TouchableOpacity>
           )}
 
         </Animated.View>
@@ -540,30 +541,64 @@ export default function HistoryScreen() {
   );
 }
 
-/** Grün/Gelb/Rot je nach Metrik-Wert, damit man auf einen Blick sieht was gut/schlecht war. */
-function metricStatusColor(key: MetricKey, value: number): string {
-  switch (key) {
-    case 'sleepHours':
-      return value >= 7 ? '#4ADE80' : value >= 6 ? '#FBBF24' : '#F87171';
-    case 'sleepScore':
-    case 'perfScore':
-    case 'workoutScore':
-    case 'recovery':
-      return value >= 70 ? '#4ADE80' : value >= 45 ? '#FBBF24' : '#F87171';
-    case 'hrv':
-      return value >= 50 ? '#4ADE80' : value >= 35 ? '#FBBF24' : '#F87171';
-    case 'restingHR':
-      return value <= 60 ? '#4ADE80' : value <= 70 ? '#FBBF24' : '#F87171';
-    case 'battLevel':
-      return value >= 65 ? '#4ADE80' : value >= 35 ? '#FBBF24' : '#F87171';
-    default:
-      return '#818CF8';
-  }
-}
+const styles = (theme: ReturnType<typeof getFullPalette>) => StyleSheet.create({
+  scroll: { paddingHorizontal: space.lg, paddingBottom: space.xxl * 4 },
 
-/** Gesamtfarbe für den Tag (linker Rand der Karte) basierend auf Performance/Recovery/Schlaf. */
-function dayStatusColor(day: DayData, fallback: string): string {
-  const score = day.perfScore ?? day.recovery ?? day.sleepScore ?? day.battLevel ?? null;
-  if (score == null) return fallback;
-  return score >= 70 ? '#4ADE80' : score >= 45 ? '#FBBF24' : '#F87171';
-}
+  header: { marginBottom: space.xl },
+  caption: { ...type.caption, color: theme.textSecondary, marginBottom: space.xs },
+  title: { ...type.title, color: theme.textPrimary },
+
+  sectionLabel: { ...type.caption, color: theme.textSecondary, marginBottom: space.sm, marginTop: space.lg },
+  card: { marginBottom: space.sm },
+  cardTitle: { ...type.heading, color: theme.textPrimary, marginBottom: space.sm },
+
+  tileRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginBottom: space.sm },
+  tile: { flexBasis: '22%', flexGrow: 1, alignItems: 'center' },
+  tileValue: { ...type.heading, color: theme.textPrimary },
+  tileLabel: { ...type.caption, color: theme.textSecondary, marginTop: space.xs, textAlign: 'center' },
+
+  rangeRow: { flexDirection: 'row', gap: space.sm, marginTop: space.md, marginBottom: space.lg },
+  rangeBtn: {
+    flex: 1, paddingVertical: space.sm, borderRadius: radius.pill, alignItems: 'center',
+    backgroundColor: theme.cardSecondary,
+  },
+  rangeBtnActive: { backgroundColor: theme.blue },
+  rangeText: { ...type.caption, fontWeight: '600', color: theme.textSecondary },
+  rangeTextActive: { color: '#fff' },
+
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chip: {
+    paddingHorizontal: space.md, paddingVertical: space.sm,
+    borderRadius: radius.pill, backgroundColor: theme.cardSecondary,
+  },
+  chipActive: { backgroundColor: theme.blue },
+  chipText: { ...type.caption, fontWeight: '600', color: theme.textSecondary },
+  chipTextActive: { color: '#fff' },
+
+  metricHead: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: space.sm },
+  valueRow: { flexDirection: 'row', alignItems: 'baseline', gap: space.xs },
+  metricValue: { ...type.title, color: theme.textPrimary },
+  metricUnit: { ...type.label, color: theme.textSecondary },
+  metricMissing: { ...type.label, color: theme.textTertiary },
+  metricAside: { ...type.label, fontWeight: '600', color: theme.textSecondary },
+  metricAsideDim: { ...type.caption, color: theme.textTertiary, marginTop: 2 },
+
+  chartAxis: { flexDirection: 'row', justifyContent: 'space-between', marginTop: space.xs },
+  axisText: { ...type.caption, color: theme.textTertiary },
+
+  dayHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: space.md },
+  dayWeekday: { ...type.heading, color: theme.textPrimary },
+  dayDate: { ...type.label, color: theme.textSecondary },
+  badgeRow: { flexDirection: 'row', gap: space.md },
+  badgeText: { ...type.caption, fontWeight: '600', color: theme.textSecondary },
+
+  dayStats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.lg },
+  dayStat: { minWidth: 72 },
+  dayStatValue: { ...type.label, fontWeight: '600', color: theme.textPrimary },
+  dayStatUnit: { ...type.caption, color: theme.textTertiary },
+  dayStatLabel: { ...type.caption, color: theme.textSecondary, marginTop: 2 },
+  dayEmpty: { ...type.label, color: theme.textTertiary },
+
+  clearBtn: { paddingVertical: space.lg, alignItems: 'center', marginTop: space.lg },
+  clearText: { ...type.label, fontWeight: '600', color: theme.red },
+});

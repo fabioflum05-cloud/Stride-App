@@ -1,38 +1,49 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Animated, AppState, AppStateStatus, Dimensions, Image, Modal, PanResponder, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, Animated, AppState, AppStateStatus, Dimensions, Image, Modal, PanResponder, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import Svg, {
   Circle, Defs, Ellipse,
   Line,
   Path, RadialGradient, Rect, Stop
 } from 'react-native-svg';
-import { useAppTheme } from '../../constants/ThemeContext';
+import { getFullPalette, useAppTheme } from '../../constants/ThemeContext';
+
+import { EmptyState } from '../../components/EmptyState';
+import { statusColors } from '../../constants/design';
 import { translateMuscle, useLanguage } from '../../constants/LanguageContext';
 import { calcTrainingMonotony, DayHealth, getTrainingReadiness, syncAppleHealthWorkouts, TrainingMonotonyResult, TrainingReadiness } from '../../utils/applehealth';
 import { calculateMuscleRecovery, MUSCLE_GROUPS, MuscleMap } from '../../utils/muscleRecovery';
 import { scheduleNutritionReminder } from '../../utils/notifications';
 import { calc1RM } from '../../utils/oneRepMax';
 
-function getT(colors: any) {
-  const dark = colors.isDark;
-  const text1 = dark ? '#F0F0F0' : '#2A1F14';
-  const text2 = dark ? '#B0B0B0' : '#5A4A3A';
-  const text3 = dark ? '#808080' : '#7A6E63';
-  const text4 = dark ? '#555555' : '#B0A89E';
-  const border = dark ? 'rgba(255,255,255,0.08)' : 'rgba(60,30,10,0.08)';
-  const borderSoft = dark ? 'rgba(255,255,255,0.05)' : 'rgba(60,30,10,0.05)';
-  const shadow = { shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: dark ? 0.3 : 0.06, shadowRadius: 8, elevation: 2 };
+/**
+ * Farbquelle dieses Screens. Jede Komponente hier greift über `T.xxx` darauf zu —
+ * dadurch ist dies die einzige Stelle, an der Farben definiert werden.
+ *
+ * Seit der Design-Umstellung kommt alles aus dem Theme (constants/ThemeContext.ts)
+ * und den drei Statusfarben (constants/design.ts). Die früheren Eigenfarben
+ * (#3A7AC0 Blau, #4A8C5C Grün, #C0392B Rot, #8B6914 Gold) sind entfallen:
+ * `blue` ist jetzt der Theme-Akzent, `green`/`red` sind die Statusfarben, und `gold`
+ * — vorher eine vierte Sonderfarbe für PR-/Rekord-Markierungen — fällt mit dem
+ * Akzent zusammen. Die Schlüsselnamen bleiben, damit die ~190 Zugriffsstellen
+ * unverändert weiterlaufen.
+ */
+function getT(colors: { bg: string; card: string; cardSecondary: string; accent: string; isDark: boolean }) {
+  const theme = getFullPalette(colors as any);
+  const status = statusColors(colors.isDark);
   return {
-    bg: colors.bg, card: colors.card, cardAlt: colors.cardSecondary,
-    border, borderSoft, shadow,
-    orange: colors.accent, orangeAlpha: colors.accent + '26', orangeBorder: colors.accent + '48',
-    blue: '#3A7AC0', blueAlpha: 'rgba(58,122,192,0.08)', blueBorder: 'rgba(58,122,192,0.14)',
-    green: '#4A8C5C', greenAlpha: 'rgba(74,140,92,0.08)', greenBorder: 'rgba(74,140,92,0.14)',
-    red: '#C0392B', redAlpha: 'rgba(192,57,43,0.07)', redBorder: 'rgba(192,57,43,0.14)',
-    gold: '#8B6914', goldAlpha: 'rgba(139,105,20,0.08)', goldBorder: 'rgba(139,105,20,0.18)',
-    yellow: '#8B6914', white: '#FFFFFF',
-    text1, text2, text3, text4,
+    bg: theme.bg, card: theme.card, cardAlt: theme.cardSecondary,
+    border: theme.border, borderLight: theme.borderLight, borderSoft: theme.borderLight,
+    shadow: theme.shadow,
+    orange: theme.blue, orangeAlpha: theme.blueLight, orangeBorder: theme.border,
+    blue: theme.blue, blueAlpha: theme.blueLight, blueBorder: theme.border,
+    green: status.good, greenAlpha: status.goodSoft, greenBorder: status.goodSoft,
+    red: status.bad, redAlpha: status.badSoft, redBorder: status.badSoft,
+    gold: theme.blue, goldAlpha: theme.blueLight, goldBorder: theme.border,
+    yellow: status.mid, yellowAlpha: status.midSoft, white: '#FFFFFF',
+    text1: theme.textPrimary, text2: theme.textSecondary,
+    text3: theme.textSecondary, text4: theme.textTertiary,
   };
 }
 
@@ -249,19 +260,16 @@ type PRHistory    = Record<string, PREntry[]>;
 type UserMaxes    = Record<string, number>;
 type Routine      = { id: string; name: string; exercises: { name: string; muscleGroup: string; defaultSets: number; equipment?: string }[] };
 
-const IconEdit = ({ size = 16, color = '#B0A89E' }: { size?: number; color?: string }) => (
-  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-    <Path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-    <Path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-  </Svg>
-);
 
 
-const MUSCLE_COLORS: Record<string, string> = {
-  Brust: '#EC4899', Rücken: '#7C3AED', Schultern: '#06B6D4',
-  Bizeps: '#10B981', Trizeps: '#F59E0B', Quadrizeps: '#FB7185',
-  Hamstrings: '#A78BFA', Gluteus: '#F472B6', Waden: '#67E8F9', Core: '#FB923C',
-};
+/**
+ * Früher hatte jede Muskelgruppe eine eigene Signalfarbe (zehn Töne von #EC4899 bis
+ * #67E8F9). Die trugen keine Information — die Gruppe steht ohnehin als Text daneben,
+ * und zehn gesättigte Farben nebeneinander waren der lauteste Teil der App.
+ * Muskelgruppen werden jetzt neutral beschriftet; farbig ist nur noch der
+ * Erholungszustand (siehe getMuscleRecoveryColor).
+ */
+const MUSCLE_COLORS: Record<string, string> = {};
 
 const COMMUNITY_ROUTINES: Routine[] = [
   { id: 'c1', name: 'Push Day', exercises: [
@@ -305,9 +313,6 @@ function formatPace(paceSeconds: number) {
 function isToday(dateString: string) {
   const d = new Date(dateString), t = new Date();
   return d.getDate() === t.getDate() && d.getMonth() === t.getMonth() && d.getFullYear() === t.getFullYear();
-}
-function daysSince(dateString: string) {
-  return Math.floor((Date.now() - new Date(dateString).getTime()) / (1000 * 60 * 60 * 24));
 }
 function formatDateLabel(iso: string, todayStr = 'Heute') {
   const d = new Date(iso);
@@ -380,9 +385,6 @@ function IconCheck({ color = '#FFFFFF', size = 13 }: { color?: string; size?: nu
 function IconDumbbell({ color = '#7B4A2D', size = 22 }: { color?: string; size?: number }) {
   return <Svg width={size} height={size} viewBox="0 0 28 28" fill="none"><Rect x="2" y="11" width="4" height="6" rx="1.5" fill={color} /><Rect x="22" y="11" width="4" height="6" rx="1.5" fill={color} /><Rect x="5" y="9" width="3" height="10" rx="1.5" fill={color} /><Rect x="20" y="9" width="3" height="10" rx="1.5" fill={color} /><Rect x="8" y="12.5" width="12" height="3" rx="1.5" fill={color} /></Svg>;
 }
-function IconPencil({ color = '#3A7AC0', size = 22 }: { color?: string; size?: number }) {
-  return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none"><Path d="M11 4H4a1 1 0 00-1 1v15a1 1 0 001 1h15a1 1 0 001-1v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" /></Svg>;
-}
 function IconTrophy({ color = '#8B6914', size = 22 }: { color?: string; size?: number }) {
   return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none"><Path d="M6 9H4a1 1 0 01-1-1V4a1 1 0 011-1h16a1 1 0 011 1v4a1 1 0 01-1 1h-2m-10 0c0 4 3 8 6 8s6-4 6-8m-12 0h12M12 17v4m-4 0h8" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" /></Svg>;
 }
@@ -398,15 +400,6 @@ function IconSearch({ color = '#7A6E63', size = 18 }: { color?: string; size?: n
 function IconTrash({ color = '#C0392B', size = 17 }: { color?: string; size?: number }) {
   return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none"><Path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" /></Svg>;
 }
-function IconArrowUp({ color = '#4A8C5C', size = 14 }: { color?: string; size?: number }) {
-  return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none"><Path d="M12 19V5M5 12l7-7 7 7" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /></Svg>;
-}
-function IconArrowDown({ color = '#C0392B', size = 14 }: { color?: string; size?: number }) {
-  return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none"><Path d="M12 5v14M5 12l7 7 7-7" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /></Svg>;
-}
-function IconSync({ color = '#FFFFFF', size = 18 }: { color?: string; size?: number }) {
-  return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none"><Path d="M21 2v6h-6M3 22v-6h6M21 13a9 9 0 01-15.66 5.34M3 11a9 9 0 0115.66-5.34" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" /></Svg>;
-}
 function IconList({ color = '#7B4A2D', size = 22 }: { color?: string; size?: number }) {
   return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none"><Path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" stroke={color} strokeWidth={2} strokeLinecap="round" /></Svg>;
 }
@@ -416,12 +409,16 @@ function IconChevronsRight({ color = '#FFFFFF', size = 22 }: { color?: string; s
 function IconRun({ color = '#4A8C5C', size = 22 }: { color?: string; size?: number }) {
   return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none"><Circle cx={14} cy={4} r={2} stroke={color} strokeWidth={1.8} /><Path d="M6 20l4-7 3 3 3-6 3 3M5 10l5 3 3-5 3 2" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" /></Svg>;
 }
-function getMuscleRecoveryColor(level: number): string {
-  if (level >= 80) return '#4A8C5C';
-  if (level >= 60) return '#3A7AC0';
-  if (level >= 40) return '#8B6914';
-  if (level >= 20) return '#7B4A2D';
-  return '#C0392B';
+/**
+ * Erholungszustand einer Muskelgruppe in den drei Statusfarben. Vorher waren es fünf
+ * Stufen in fünf Eigenfarben; die mittleren beiden waren visuell kaum zu trennen.
+ * Die Schwellen bleiben an den bekannten Punkten (80 / 40).
+ */
+function getMuscleRecoveryColor(level: number, isDark = false): string {
+  const status = statusColors(isDark);
+  if (level >= 80) return status.good;
+  if (level >= 40) return status.mid;
+  return status.bad;
 }
 // ─── Body SVG (front & back) ──────────────────────────────────
 function BodyFront({ muscles }: { muscles: MuscleMap }) {
@@ -532,19 +529,6 @@ function BodyBack({ muscles }: { muscles: MuscleMap }) {
       <Path d="M24,221 Q19,229 20,241 Q21,250 28,253 Q34,255 37,246 Q39,235 37,224Z" fill={c('Waden')} opacity={o('Waden')} />
       <Path d="M80,221 Q85,229 84,241 Q83,250 76,253 Q70,255 67,246 Q65,235 67,224Z" fill={c('Waden')} opacity={o('Waden')} />
     </Svg>
-  );
-}
-
-// ─── Shared UI ────────────────────────────────────────────────
-function Divider({ label }: { label: string }) {
-  const { colors } = useAppTheme();
-  const T = getT(colors);
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', marginHorizontal: 24, marginTop: 28, marginBottom: 14, gap: 12 }}>
-      <View style={{ flex: 1, height: 1, backgroundColor: T.borderSoft }} />
-      <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: T.text4 }}>{label}</Text>
-      <View style={{ flex: 1, height: 1, backgroundColor: T.borderSoft }} />
-    </View>
   );
 }
 
@@ -930,7 +914,7 @@ function HistoryScreen({ onClose, onDelete }: { onClose: () => void; onDelete: (
             <Text style={{ fontSize: 8, color: T.text4, textTransform: 'uppercase', letterSpacing: 1, marginTop: 2 }}>{t('training_units')}</Text>
           </View>
           <View style={{ flex: 1, backgroundColor: T.card, borderRadius: 14, padding: 12, alignItems: 'center', ...T.shadow }}>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: T.text1 }}>{avgDuration}'</Text>
+            <Text style={{ fontSize: 20, fontWeight: '800', color: T.text1 }}>{avgDuration} min</Text>
             <Text style={{ fontSize: 8, color: T.text4, textTransform: 'uppercase', letterSpacing: 1, marginTop: 2 }}>{t('training_avg_duration')}</Text>
           </View>
           <View style={{ flex: 1, backgroundColor: T.card, borderRadius: 14, padding: 12, alignItems: 'center', ...T.shadow }}>
@@ -941,7 +925,10 @@ function HistoryScreen({ onClose, onDelete }: { onClose: () => void; onDelete: (
 
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 16, paddingTop: 8 }}>
           {all.length === 0 && (
-            <Text style={{ color: T.text3, textAlign: 'center', marginTop: 60 }}>{t('training_no_sessions')}</Text>
+            <EmptyState
+              title="Noch keine Einheiten"
+              description="Starte ein Training oder synchronisiere Apple Health — importierte Workouts von Uhr oder Garmin erscheinen hier automatisch."
+            />
           )}
 
           {all.map((item, i) => {
@@ -978,7 +965,7 @@ function HistoryScreen({ onClose, onDelete }: { onClose: () => void; onDelete: (
                 </View>
                 <View style={{ flexDirection: 'row', gap: 6 }}>
                   <View style={{ flex: 1, backgroundColor: 'rgba(255,255,255,0.07)', borderRadius: 12, padding: 10, alignItems: 'center' }}>
-                    <Text style={{ fontSize: 15, fontWeight: '800', color: '#fff' }}>{w?.duration}'</Text>
+                    <Text style={{ fontSize: 15, fontWeight: '800', color: '#fff' }}>{w?.duration} min</Text>
                     <Text style={{ fontSize: 8, color: 'rgba(255,255,255,0.3)', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 2 }}>{t('training_duration')}</Text>
                   </View>
                   <View style={{ flex: 1, backgroundColor: 'rgba(255,255,255,0.07)', borderRadius: 12, padding: 10, alignItems: 'center' }}>
@@ -1260,7 +1247,12 @@ function RoutineScreen({ routines, onSelectRoutine, onCreateRoutine, onUpdateRou
               <View style={{ flex: 1 }}><Text style={rSt.createTitle}>{t('training_routine_new')}</Text><Text style={rSt.createSub}>{t('training_create_yourself')}</Text></View>
               <IconChevronRight />
             </TouchableOpacity>
-            {routines.length === 0 && <Text style={{ color: T.text4, textAlign: 'center', marginTop: 40 }}>{t('training_no_routines')}</Text>}
+            {routines.length === 0 && (
+              <EmptyState
+                title="Noch keine Routinen"
+                description="Eine Routine ist eine gespeicherte Übungsfolge, die du beim Training direkt laden kannst. Leg oben deine erste an."
+              />
+            )}
             {routines.map(r => (
               <View key={r.id} style={rSt.card}>
                 <TouchableOpacity style={{ flex: 1 }} onPress={() => onSelectRoutine(r)}>
@@ -1299,7 +1291,7 @@ function RoutineScreen({ routines, onSelectRoutine, onCreateRoutine, onUpdateRou
 function RoutineDetail({ routine, onStart, onBack }: { routine: Routine; onStart: (r: Routine) => void; onBack: () => void }) {
   const { colors } = useAppTheme();
   const T = getT(colors);
-  const { t, lang } = useLanguage();
+  const { t } = useLanguage();
   const screen = { header: { flexDirection: 'row' as const, alignItems: 'flex-end' as const, gap: 12, paddingTop: 60, paddingHorizontal: 20, paddingBottom: 20, backgroundColor: T.card, borderBottomWidth: 1, borderBottomColor: T.borderSoft }, eyebrow: { fontSize: 10, fontWeight: '700' as const, letterSpacing: 2, textTransform: 'uppercase' as const, color: T.orange, marginBottom: 4 }, title: { fontSize: 26, fontWeight: '800' as const, color: T.text1, letterSpacing: -0.7 }, backBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: T.cardAlt, alignItems: 'center' as const, justifyContent: 'center' as const, borderWidth: 1, borderColor: T.border, marginTop: 4 } };
   const btn = { primary: { backgroundColor: T.orange, borderRadius: 16, padding: 16, alignItems: 'center' as const, flexDirection: 'row' as const, justifyContent: 'center' as const }, primaryText: { fontSize: 15, fontWeight: '700' as const, color: T.white }, outline: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 8, borderWidth: 1, borderColor: T.orangeBorder, borderRadius: 14, borderStyle: 'dashed' as const, padding: 13, marginTop: 10 }, outlineText: { fontSize: 13, fontWeight: '600' as const, color: T.orange } };
   const field = { list: { backgroundColor: T.card, borderRadius: 16, overflow: 'hidden' as const, marginBottom: 12, ...T.shadow }, row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10, padding: 14 }, rowBorder: { borderBottomWidth: 1, borderBottomColor: T.borderSoft }, rowText: { flex: 1, fontSize: 13, fontWeight: '600' as const, color: T.text1 }, dot: { width: 8, height: 8, borderRadius: 4 } };
@@ -1338,7 +1330,7 @@ function ActiveGymWorkout({ workout, userMaxes, prHistory, lastWorkoutData, onUp
 }) {
   const { colors } = useAppTheme();
   const T = getT(colors);
-  const { t, lang } = useLanguage();
+  const { t } = useLanguage();
   const btn = { primary: { backgroundColor: T.orange, borderRadius: 16, padding: 16, alignItems: 'center' as const, flexDirection: 'row' as const, justifyContent: 'center' as const }, primaryText: { fontSize: 15, fontWeight: '700' as const, color: T.white }, outline: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 8, borderWidth: 1, borderColor: T.orangeBorder, borderRadius: 14, borderStyle: 'dashed' as const, padding: 13, marginTop: 10 }, outlineText: { fontSize: 13, fontWeight: '600' as const, color: T.orange } };
   const activeS = { header: { backgroundColor: T.card, paddingTop: 56, paddingHorizontal: 16, paddingBottom: 14, flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: 12, borderBottomWidth: 1, borderBottomColor: T.borderSoft }, workoutTag: { fontSize: 10, fontWeight: '700' as const, letterSpacing: 1.5, textTransform: 'uppercase' as const, color: T.orange, marginBottom: 4 }, workoutTitle: { fontSize: 20, fontWeight: '800' as const, color: T.text1, letterSpacing: -0.4 }, timerBadge: { backgroundColor: T.cardAlt, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, alignItems: 'center' as const, ...T.shadow }, timerText: { fontSize: 18, fontWeight: '700' as const, color: T.text1, letterSpacing: 1 }, timerLabel: { fontSize: 8, color: T.text4, textTransform: 'uppercase' as const, letterSpacing: 0.5, marginTop: 2 }, statsRow: { flexDirection: 'row' as const, gap: 8, padding: 12, backgroundColor: T.card, borderBottomWidth: 1, borderBottomColor: T.borderSoft }, statBox: { flex: 1, backgroundColor: T.cardAlt, borderRadius: 10, padding: 10, alignItems: 'center' as const, ...T.shadow }, statVal: { fontSize: 18, fontWeight: '700' as const }, statLbl: { fontSize: 8, color: T.text4, textTransform: 'uppercase' as const, letterSpacing: 0.5, marginTop: 2 }, restCard: { backgroundColor: T.card, borderLeftWidth: 3, padding: 12, marginBottom: 12, marginTop: 12, borderRadius: 0 }, restLabel: { fontSize: 9, fontWeight: '700' as const, letterSpacing: 0.8, textTransform: 'uppercase' as const, marginBottom: 2 }, restTimer: { fontSize: 22, fontWeight: '800' as const, color: T.text1, letterSpacing: 1 }, restBtn: { backgroundColor: T.cardAlt, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, borderWidth: 1, borderColor: T.border }, restBtnText: { fontSize: 11, fontWeight: '600' as const, color: T.text3 }, exCard: { backgroundColor: T.card, borderRadius: 16, padding: 16, marginBottom: 10, ...T.shadow }, musclePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 }, musclePillText: { fontSize: 11, fontWeight: '500' as const }, exName: { flex: 1, fontSize: 15, fontWeight: '700' as const, color: T.text1 }, recRow: { backgroundColor: T.blueAlpha, borderRadius: 10, padding: 10, marginBottom: 10, borderWidth: 1, borderColor: T.blueBorder }, recText: { fontSize: 12, color: T.blue, fontWeight: '500' as const }, lastRow: { flexDirection: 'row' as const, backgroundColor: T.cardAlt, borderRadius: 8, padding: 8, marginBottom: 8 }, lastLabel: { fontSize: 11, color: T.text3 }, lastVal: { fontSize: 11, color: T.orange, fontWeight: '500' as const, flex: 1 }, oneRM: { fontSize: 11, color: T.text3, marginBottom: 10 }, setHdr: { fontSize: 9, color: T.text4, textTransform: 'uppercase' as const, letterSpacing: 0.8, textAlign: 'center' as const }, setRow: { flexDirection: 'row' as const, gap: 8, marginBottom: 8, alignItems: 'center' as const }, setNum: { fontSize: 13, color: T.text3, width: 24, textAlign: 'center' as const }, setInput: { flex: 1, backgroundColor: T.cardAlt, borderRadius: 10, padding: 11, color: T.text1, fontSize: 15, textAlign: 'center' as const, borderWidth: 1, borderColor: T.border }, setInputDone: { borderColor: 'rgba(52,199,89,0.4)', color: T.green }, addSetBtn: { padding: 8, alignItems: 'center' as const }, addSetText: { fontSize: 13, color: T.orange, fontWeight: '500' as const } };
   const [showPicker, setShowPicker] = useState(false);
@@ -1528,7 +1520,7 @@ function RunScreen({ onStop }: { onStop: () => void }) {
 function BodyModal({ muscles, onClose }: { muscles: MuscleMap; onClose: () => void }) {
   const { colors } = useAppTheme();
   const T = getT(colors);
-  const { t, lang } = useLanguage();
+  const { t } = useLanguage();
   const screen = { header: { flexDirection: 'row' as const, alignItems: 'flex-end' as const, gap: 12, paddingTop: 60, paddingHorizontal: 20, paddingBottom: 20, backgroundColor: T.card, borderBottomWidth: 1, borderBottomColor: T.borderSoft }, eyebrow: { fontSize: 10, fontWeight: '700' as const, letterSpacing: 2, textTransform: 'uppercase' as const, color: T.orange, marginBottom: 4 }, title: { fontSize: 26, fontWeight: '800' as const, color: T.text1, letterSpacing: -0.7 }, closeBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: T.cardAlt, alignItems: 'center' as const, justifyContent: 'center' as const, borderWidth: 1, borderColor: T.border } };
   const tabSt = { btn: { flex: 1, borderRadius: 12, padding: 8, backgroundColor: 'rgba(255,255,255,0.03)', borderWidth: 1, borderColor: T.border, alignItems: 'center' as const }, btnActive: { backgroundColor: T.orangeAlpha, borderColor: T.orangeBorder }, text: { fontSize: 12, fontWeight: '600' as const, color: T.text4 }, textActive: { color: T.orange } };
   const [view, setView] = useState<'front' | 'back'>('front');
@@ -1587,113 +1579,16 @@ function BodyModal({ muscles, onClose }: { muscles: MuscleMap; onClose: () => vo
   );
 }
 // ─── Progress Card (Mini) ─────────────────────────────────────
-function ProgressCard({ prHistory, workouts, T, onPress }: { prHistory: PRHistory; workouts: Workout[]; T: any; onPress: () => void }) {
-  const { t, lang } = useLanguage();
-  const [period, setPeriod] = useState<'1M' | '6M' | '1J' | '2J' | 'Gesamt'>('1M');
-  const periods = ['1M', '6M', '1J', '2J', 'Gesamt'] as const;
-  const getPeriodLabel = (p: string) => {
-    if (lang === 'en') {
-      if (p === '1J') return '1Y';
-      if (p === '2J') return '2Y';
-      if (p === 'Gesamt') return 'All';
-    }
-    return p;
-  };
-
-  const chartData = computeProgressData(prHistory, period);
-  const avgImprovement = chartData.length >= 2
-    ? Math.round(((chartData[chartData.length - 1].avg - chartData[0].avg) / Math.max(chartData[0].avg, 1)) * 100)
-    : 0;
-
-  const W = SW - 32 - 32;
-  const H = 90;
-  const PAD = 8;
-  const vals = chartData.map(d => d.avg);
-  const minV = Math.min(...vals, 0);
-  const maxV = Math.max(...vals, 1);
-  const range = maxV - minV || 1;
-  const pts = vals.map((v, i) => ({
-    x: PAD + (i / Math.max(vals.length - 1, 1)) * (W - PAD * 2),
-    y: H - PAD - ((v - minV) / range) * (H - PAD * 2),
-  }));
-  const pathD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  const areaD = pts.length >= 2
-    ? `${pathD} L${pts[pts.length - 1].x.toFixed(1)},${H} L${pts[0].x.toFixed(1)},${H} Z`
-    : '';
-
-  return (
-    <View style={{ paddingHorizontal: 16, marginTop: 16 }}>
-      <View style={{ backgroundColor: T.card, borderRadius: 20, padding: 16, ...T.shadow }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
-          <View>
-            <Text style={{ fontSize: 9, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: T.text4, marginBottom: 3 }}>{t('training_strength_dev')}</Text>
-            <Text style={{ fontSize: 14, fontWeight: '800', color: T.text1 }}>{t('training_avg_all_mg')}</Text>
-          </View>
-          <View style={{ alignItems: 'flex-end' }}>
-            <Text style={{ fontSize: 22, fontWeight: '800', color: avgImprovement >= 0 ? T.green : T.red, letterSpacing: -0.5 }}>
-              {avgImprovement >= 0 ? '+' : ''}{avgImprovement}%
-            </Text>
-            <Text style={{ fontSize: 9, color: T.text4 }}>{period === 'Gesamt' ? t('training_total') : period === '1M' ? t('training_this_month') : period === '6M' ? t('training_in_6months') : period === '1J' ? t('training_this_year') : t('training_in_2years')}</Text>
-          </View>
-        </View>
-
-        <View style={{ flexDirection: 'row', gap: 5, marginBottom: 12 }}>
-          {periods.map(p => (
-            <TouchableOpacity key={p} onPress={() => setPeriod(p)} style={{ flex: 1, paddingVertical: 5, borderRadius: 7, alignItems: 'center', backgroundColor: period === p ? T.orangeAlpha : T.cardAlt, borderWidth: 1, borderColor: period === p ? T.orangeBorder : T.border }}>
-              <Text style={{ fontSize: 10, fontWeight: '600', color: period === p ? T.orange : T.text4 }}>{getPeriodLabel(p)}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {vals.length >= 2 && workouts.length >= 5 ? (
-          <Svg width={W} height={H}>
-            {areaD ? <Path d={areaD} fill={T.orange + '18'} /> : null}
-            <Path d={pathD} fill="none" stroke={T.orange} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
-            {pts.map((p, i) => <Circle key={i} cx={p.x} cy={p.y} r={i === pts.length - 1 ? 4 : 2.5} fill={T.orange} />)}
-          </Svg>
-        ) : (
-  <View style={{ height: H, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-    <Text style={{ fontSize: 13, fontWeight: '700', color: T.text2 }}>{t('training_no_data')}</Text>
-    <Text style={{ fontSize: 11, color: T.text4, textAlign: 'center' }}>
-      {workouts.length < 5
-        ? (lang === 'de'
-            ? `Noch ${5 - workouts.length} Trainingseinheit${5 - workouts.length === 1 ? '' : 'en'} bis zur Auswertung`
-            : `${5 - workouts.length} more workout${5 - workouts.length === 1 ? '' : 's'} until analysis`)
-        : t('training_no_pr_data')}
-    </Text>
-  </View>
-)}
-
-        <TouchableOpacity onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: T.orangeAlpha, borderRadius: 10, padding: 10, borderWidth: 1, borderColor: T.orangeBorder, marginTop: 10 }}>
-          <Text style={{ fontSize: 12, fontWeight: '700', color: T.orange }}>{t('training_detail_view')}</Text>
-          <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: T.orange, alignItems: 'center', justifyContent: 'center' }}>
-            <IconChevronRight color="#fff" size={12} />
-          </View>
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
-}
 
 // ─── Progress Detail Modal ────────────────────────────────────
 function ProgressDetailModal({ prHistory, T, onClose }: { prHistory: PRHistory; T: any; onClose: () => void }) {
-  const { t, lang } = useLanguage();
   const [period, setPeriod] = useState<'1M' | '6M' | '1J' | '2J' | 'Gesamt'>('1M');
   const periods = ['1M', '6M', '1J', '2J', 'Gesamt'] as const;
-  const getPeriodLabel = (p: string) => {
-    if (lang === 'en') {
-      if (p === '1J') return '1Y';
-      if (p === '2J') return '2Y';
-      if (p === 'Gesamt') return 'All';
-    }
-    return p;
-  };
-  const MG_COLORS: Record<string, string> = {
-    Brust: '#E8572A', Rücken: '#3A7AC0', Bizeps: '#4A8C5C',
-    Schultern: '#8B6914', Trizeps: '#7B4A2D', Quadrizeps: '#A03C78',
-    Hamstrings: '#06B6D4', Gluteus: '#F472B6', Waden: '#FB923C', Core: '#F59E0B',
-  };
-  const ALL_MG = Object.keys(MG_COLORS);
+  // Muskelgruppen werden im Verlauf nur noch unterschieden, nicht eingefärbt — die zehn
+  // Eigenfarben sind entfallen (siehe MUSCLE_COLORS oben). Die Liste bleibt als
+  // Reihenfolge-Definition erhalten.
+  const ALL_MG = ['Brust', 'Rücken', 'Bizeps', 'Schultern', 'Trizeps', 'Quadrizeps', 'Hamstrings', 'Gluteus', 'Waden', 'Core'];
+  const MG_COLORS: Record<string, string> = Object.fromEntries(ALL_MG.map(m => [m, T.blue]));
   const [active, setActive] = useState<string[]>(ALL_MG.slice(0, 6));
 
   const W = SW - 32 - 32;
@@ -2068,7 +1963,7 @@ function WorkoutCompleteModal({ data, T, onClose }: {
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 export default function TrainingScreen() {
   const { colors } = useAppTheme();
-  const { lang } = useLanguage();
+  const { t, lang } = useLanguage();
   const T = getT(colors);
   const [screen, setScreen] = useState<Screen>('home');
   const [selectedRoutine, setSelectedRoutine] = useState<Routine | null>(null);
@@ -2093,7 +1988,6 @@ const [completedWorkoutData, setCompletedWorkoutData] = useState<{
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [muscles, setMuscles] = useState<MuscleMap>({});
-  const [bodyView, setBodyView] = useState<'front' | 'back'>('front');
   const [readiness, setReadiness] = useState<TrainingReadiness | null>(null);
   const [monotony7, setMonotony7] = useState<TrainingMonotonyResult | null>(null);
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -2160,14 +2054,8 @@ const [completedWorkoutData, setCompletedWorkoutData] = useState<{
     if (est > (userMaxes[name] || 0)) { const m = { ...userMaxes, [name]: est }; setUserMaxes(m); await AsyncStorage.setItem('userMaxes', JSON.stringify(m)); }
   }
 
-  const gymWorkouts = workouts.filter(w => w.type === 'gym');
-  const lastGym = [...gymWorkouts].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
   const weekDays = getWeekTrainings(workouts);
   const todayIdx = (() => { const d = new Date().getDay(); return d === 0 ? 6 : d - 1; })();
-  const prCount = Object.keys(prHistory).length;
-  const bestPR = Object.entries(prHistory).sort((a, b) => (b[1][b[1].length - 1]?.estimated1RM ?? 0) - (a[1][a[1].length - 1]?.estimated1RM ?? 0))[0];
-  const readyCount = MUSCLE_GROUPS.filter(m => (muscles[m]?.level ?? 100) >= 80).length;
-  const warnCount = MUSCLE_GROUPS.filter(m => (muscles[m]?.level ?? 100) < 40).length;
   const greetHour = new Date().getHours();
   const greeting = greetHour < 12
     ? (lang === 'en' ? 'Good Morning' : 'Guten Morgen')
@@ -2177,11 +2065,6 @@ const [completedWorkoutData, setCompletedWorkoutData] = useState<{
 
   async function startFree() {
     const w: Workout = { id: Date.now().toString(), date: new Date().toISOString(), name: 'Freies Training', exercises: [], duration: 0, intensity: 3, type: 'gym' };
-    await AsyncStorage.setItem('activeWorkout', JSON.stringify(w)); setActiveWorkout(w); setScreen('home');
-  }
-  async function startWithLast() {
-    if (!lastGym) return startFree();
-    const w: Workout = { id: Date.now().toString(), date: new Date().toISOString(), name: lastGym.name, exercises: lastGym.exercises.map(ex => ({ ...ex, id: Date.now().toString() + ex.name, sets: ex.sets.map(() => ({ reps: '', weight: '' })) })), duration: 0, intensity: 3, type: 'gym' };
     await AsyncStorage.setItem('activeWorkout', JSON.stringify(w)); setActiveWorkout(w); setScreen('home');
   }
   async function startRoutine(r: Routine) {
@@ -2247,146 +2130,6 @@ await loadAll();
     await loadAll();
   }
 
-  // ─── Styles ───────────────────────────────────────────────────
-  const sw = StyleSheet.create({
-    track: { backgroundColor: T.card, borderWidth: 1.5, borderColor: T.orangeBorder, borderRadius: 50, padding: 6, height: 68, overflow: 'hidden', justifyContent: 'center', ...T.shadow },
-    thumb: { width: 56, height: 56, borderRadius: 28, backgroundColor: T.orange, alignItems: 'center', justifyContent: 'center', zIndex: 2 },
-    label: { position: 'absolute', left: 0, right: 0, textAlign: 'center', fontSize: 13, fontWeight: '600', color: T.text3 },
-  });
-
-  const screenSt = StyleSheet.create({
-    header: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, paddingTop: 60, paddingHorizontal: 20, paddingBottom: 20, backgroundColor: T.card, borderBottomWidth: 1, borderBottomColor: T.borderSoft },
-    eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: T.orange, marginBottom: 4 },
-    title: { fontSize: 26, fontWeight: '800', color: T.text1, letterSpacing: -0.7 },
-    closeBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: T.cardAlt, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: T.border },
-    backBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: T.cardAlt, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: T.border, marginTop: 4 },
-  });
-
-  const modalSt = StyleSheet.create({
-    overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
-    sheet: { backgroundColor: T.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, gap: 0 },
-    title: { fontSize: 20, fontWeight: '800', color: T.text1, letterSpacing: -0.5, marginBottom: 6 },
-    sub: { fontSize: 13, color: T.text3, marginBottom: 16 },
-    searchBox: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: T.cardAlt, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 16, borderWidth: 1, borderColor: T.border },
-    searchInput: { flex: 1, fontSize: 14, color: T.text1 },
-    groupLabel: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 },
-    row: { flexDirection: 'row', alignItems: 'center', backgroundColor: T.cardAlt, borderRadius: 12, padding: 14, marginBottom: 8, ...T.shadow },
-    rowText: { flex: 1, fontSize: 14, color: T.text1, fontWeight: '500' },
-    cancelBtn: { padding: 14, alignItems: 'center', marginTop: 4 },
-    cancelText: { fontSize: 14, color: T.text3 },
-  });
-
-  const btn = StyleSheet.create({
-    primary: { backgroundColor: T.orange, borderRadius: 16, padding: 16, alignItems: 'center', flexDirection: 'row', justifyContent: 'center' },
-    primaryText: { fontSize: 15, fontWeight: '700', color: T.white },
-    ghost: { padding: 14, alignItems: 'center' },
-    ghostText: { fontSize: 14, color: T.text3 },
-    outline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: T.orangeBorder, borderRadius: 14, borderStyle: 'dashed', padding: 13, marginTop: 10 },
-    outlineText: { fontSize: 13, fontWeight: '600', color: T.orange },
-  });
-
-  const field = StyleSheet.create({
-    label: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.2, color: T.text4, marginBottom: 8, marginTop: 16 },
-    input: { backgroundColor: T.card, borderRadius: 14, padding: 14, color: T.text1, fontSize: 15, marginBottom: 0, borderWidth: 1, borderColor: T.border },
-    list: { backgroundColor: T.card, borderRadius: 16, overflow: 'hidden', marginBottom: 12, ...T.shadow },
-    row: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14 },
-    rowBorder: { borderBottomWidth: 1, borderBottomColor: T.borderSoft },
-    rowText: { flex: 1, fontSize: 13, fontWeight: '600', color: T.text1 },
-    dot: { width: 8, height: 8, borderRadius: 4 },
-  });
-
-  const tabSt = StyleSheet.create({
-    btn: { flex: 1, borderRadius: 12, padding: 8, backgroundColor: 'rgba(255,255,255,0.03)', borderWidth: 1, borderColor: T.border, alignItems: 'center' },
-    btnActive: { backgroundColor: T.orangeAlpha, borderColor: T.orangeBorder },
-    text: { fontSize: 12, fontWeight: '600', color: T.text4 },
-    textActive: { color: T.orange },
-  });
-
-  const rSt = StyleSheet.create({
-    card: { backgroundColor: T.card, borderRadius: 18, padding: 16, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 12, ...T.shadow },
-    name: { fontSize: 16, fontWeight: '700', color: T.text1, letterSpacing: -0.3, marginBottom: 4 },
-    meta: { fontSize: 11, color: T.text3, marginBottom: 8 },
-    chipRow: { flexDirection: 'row', gap: 6 },
-    chip: { backgroundColor: T.orangeAlpha, borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: T.orangeBorder },
-    chipText: { fontSize: 11, fontWeight: '600', color: T.orange },
-    createCard: { backgroundColor: T.card, borderRadius: 18, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 12, borderWidth: 1.5, borderColor: T.orangeBorder, ...T.shadow },
-    createIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: T.orangeAlpha, alignItems: 'center', justifyContent: 'center' },
-    createTitle: { fontSize: 15, fontWeight: '700', color: T.text1, marginBottom: 2 },
-    createSub: { fontSize: 11, color: T.text3 },
-    editBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: T.blueAlpha, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: T.blueBorder },
-    deleteBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: T.redAlpha, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: T.redBorder },
-    communityBadge: { backgroundColor: T.blueAlpha, borderRadius: 20, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: T.blueBorder },
-  });
-
-  const pr = StyleSheet.create({
-    sectionLabel: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.2, color: T.text4, marginBottom: 12 },
-    repBtn: { flex: 1, backgroundColor: T.card, borderRadius: 16, padding: 16, alignItems: 'center', borderWidth: 1, borderColor: T.border },
-    repBtnActive: { backgroundColor: T.orange, borderColor: T.orange },
-    repNum: { fontSize: 30, fontWeight: '800', color: T.text1, marginBottom: 2 },
-    repLbl: { fontSize: 11, color: T.text3 },
-    weightBox: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: T.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: T.border, marginBottom: 16 },
-    weightInput: { flex: 1, fontSize: 52, fontWeight: '800', color: T.text1, letterSpacing: -1 },
-    weightUnit: { fontSize: 20, fontWeight: '600', color: T.text4 },
-    previewCard: { backgroundColor: T.orangeAlpha, borderRadius: 14, padding: 16, marginBottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: T.orangeBorder },
-    previewLabel: { fontSize: 11, fontWeight: '700', color: T.orange, textTransform: 'uppercase', letterSpacing: 0.8 },
-    previewVal: { fontSize: 30, fontWeight: '800', color: T.orange },
-  });
-
-  const prCard = StyleSheet.create({
-    card: { backgroundColor: T.card, borderRadius: 18, padding: 16, marginBottom: 10, ...T.shadow },
-    rank: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5 },
-    rankText: { fontSize: 12, fontWeight: '800' },
-    name: { fontSize: 16, fontWeight: '700', color: T.text1, letterSpacing: -0.3 },
-    date: { fontSize: 12, color: T.text4, marginTop: 2 },
-    rm: { fontSize: 20, fontWeight: '800', color: T.text1, letterSpacing: -0.5 },
-    rmLabel: { fontSize: 10, color: T.text4, textTransform: 'uppercase', letterSpacing: 0.5 },
-    stat: { flex: 1, backgroundColor: T.cardAlt, borderRadius: 10, padding: 10, alignItems: 'center', ...T.shadow },
-    statVal: { fontSize: 15, fontWeight: '700', color: T.text1 },
-    statLbl: { fontSize: 9, color: T.text4, textTransform: 'uppercase', letterSpacing: 0.4, marginTop: 2 },
-    delta: { borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 4 },
-  });
-
-  const hist = StyleSheet.create({
-    card: { backgroundColor: T.card, borderRadius: 18, padding: 14, marginBottom: 8, ...T.shadow },
-    stat: { flex: 1, backgroundColor: T.cardAlt, borderRadius: 8, padding: 8, alignItems: 'center', ...T.shadow },
-    statVal: { fontSize: 13, fontWeight: '700' },
-    statLbl: { fontSize: 8, color: T.text4, textTransform: 'uppercase', letterSpacing: 0.3, marginTop: 2 },
-  });
-
-  const activeS = StyleSheet.create({
-    header: { backgroundColor: T.card, paddingTop: 56, paddingHorizontal: 16, paddingBottom: 14, flexDirection: 'row', alignItems: 'flex-start', gap: 12, borderBottomWidth: 1, borderBottomColor: T.borderSoft },
-    workoutTag: { fontSize: 10, fontWeight: '700', letterSpacing: 1.5, textTransform: 'uppercase', color: T.orange, marginBottom: 4 },
-    workoutTitle: { fontSize: 20, fontWeight: '800', color: T.text1, letterSpacing: -0.4 },
-    timerBadge: { backgroundColor: T.cardAlt, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, alignItems: 'center', ...T.shadow },
-    timerText: { fontSize: 18, fontWeight: '700', color: T.text1, letterSpacing: 1 },
-    timerLabel: { fontSize: 8, color: T.text4, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 2 },
-    statsRow: { flexDirection: 'row', gap: 8, padding: 12, backgroundColor: T.card, borderBottomWidth: 1, borderBottomColor: T.borderSoft },
-    statBox: { flex: 1, backgroundColor: T.cardAlt, borderRadius: 10, padding: 10, alignItems: 'center', ...T.shadow },
-    statVal: { fontSize: 18, fontWeight: '700' },
-    statLbl: { fontSize: 8, color: T.text4, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 2 },
-    restCard: { backgroundColor: T.card, borderLeftWidth: 3, padding: 12, marginBottom: 12, marginTop: 12, borderRadius: 0 },
-    restLabel: { fontSize: 9, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 2 },
-    restTimer: { fontSize: 22, fontWeight: '800', color: T.text1, letterSpacing: 1 },
-    restBtn: { backgroundColor: T.cardAlt, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, borderWidth: 1, borderColor: T.border },
-    restBtnText: { fontSize: 11, fontWeight: '600', color: T.text3 },
-    exCard: { backgroundColor: T.card, borderRadius: 16, padding: 16, marginBottom: 10, ...T.shadow },
-    musclePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
-    musclePillText: { fontSize: 11, fontWeight: '500' },
-    exName: { flex: 1, fontSize: 15, fontWeight: '700', color: T.text1 },
-    recRow: { backgroundColor: T.blueAlpha, borderRadius: 10, padding: 10, marginBottom: 10, borderWidth: 1, borderColor: T.blueBorder },
-    recText: { fontSize: 12, color: T.blue, fontWeight: '500' },
-    lastRow: { flexDirection: 'row', backgroundColor: T.cardAlt, borderRadius: 8, padding: 8, marginBottom: 8 },
-    lastLabel: { fontSize: 11, color: T.text3 },
-    lastVal: { fontSize: 11, color: T.orange, fontWeight: '500', flex: 1 },
-    oneRM: { fontSize: 11, color: T.text3, marginBottom: 10 },
-    setHdr: { fontSize: 9, color: T.text4, textTransform: 'uppercase', letterSpacing: 0.8, textAlign: 'center' },
-    setRow: { flexDirection: 'row', gap: 8, marginBottom: 8, alignItems: 'center' },
-    setNum: { fontSize: 13, color: T.text3, width: 24, textAlign: 'center' },
-    setInput: { flex: 1, backgroundColor: T.cardAlt, borderRadius: 10, padding: 11, color: T.text1, fontSize: 15, textAlign: 'center', borderWidth: 1, borderColor: T.border },
-    setInputDone: { borderColor: 'rgba(52,199,89,0.4)', color: T.green },
-    addSetBtn: { padding: 8, alignItems: 'center' },
-    addSetText: { fontSize: 13, color: T.orange, fontWeight: '500' },
-  });
 
   // Active states
   if (activeRun) return <RunScreen onStop={stopSession} />;
@@ -2414,7 +2157,7 @@ await loadAll();
             </View>
             {nutritionAdvice && <>
               <View style={{ backgroundColor: T.greenAlpha, borderRadius: 16, padding: 16, marginBottom: 10, borderWidth: 1, borderColor: T.greenBorder }}>
-                <Text style={{ color: T.green, fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10 }}>{nutritionAdvice.immediate.timing}</Text>
+                <Text style={{ color: T.green, fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10 }}>{t(nutritionAdvice.immediate.timingKey as any)}</Text>
                 <View style={{ flexDirection: 'row', gap: 12 }}>
                   <View style={{ flex: 1, alignItems: 'center' }}><Text style={{ fontSize: 32, fontWeight: '800', color: T.text1 }}>{nutritionAdvice.immediate.protein}g</Text><Text style={{ fontSize: 11, color: T.text3, marginTop: 2 }}>Protein</Text></View>
                   <View style={{ width: 1, backgroundColor: T.border }} />
@@ -2422,7 +2165,7 @@ await loadAll();
                 </View>
               </View>
               <View style={{ backgroundColor: T.blueAlpha, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: T.blueBorder }}>
-                <Text style={{ color: T.blue, fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10 }}>{nutritionAdvice.later.timing}</Text>
+                <Text style={{ color: T.blue, fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10 }}>{t(nutritionAdvice.later.timingKey as any)}</Text>
                 <View style={{ flexDirection: 'row', gap: 12 }}>
                   <View style={{ flex: 1, alignItems: 'center' }}><Text style={{ fontSize: 32, fontWeight: '800', color: T.text1 }}>{nutritionAdvice.later.protein}g</Text><Text style={{ fontSize: 11, color: T.text3, marginTop: 2 }}>Protein</Text></View>
                   <View style={{ width: 1, backgroundColor: T.border }} />

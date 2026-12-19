@@ -1,4 +1,5 @@
 import BackButton from '@/components/BackButton';
+import { EmptyState } from '@/components/EmptyState';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -177,6 +178,14 @@ export default function SleepScreen() {
                 </Text>
               )}
             </View>
+          )}
+
+          {sleepDebt7 === null && (
+            <EmptyState
+              title="Noch keine Schlafschuld berechenbar"
+              description="Dafür braucht Stride mindestens eine erfasste Nacht. Trage deine Uhr in Apple Health ein oder erfasse den Schlaf unten manuell."
+              style={{ marginBottom: 12 }}
+            />
           )}
 
           {saved && lastScore !== null && (

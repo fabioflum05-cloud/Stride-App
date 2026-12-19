@@ -27,6 +27,14 @@ import {
   resolveMainSleepSession,
   resolvePreferredQuantitySample,
 } from './healthkitResolvers';
+import {
+  DUR_OPTIMAL_LOW_MIN,
+  recoveryBreakdown,
+  type ScoreBreakdown,
+  sleepScoreBreakdown,
+  type SleepScoreInput,
+} from './scoreBreakdown';
+import { computeDailyLoads, monotonyFromLoads } from './trainingLoad';
 
 const HEALTH_KEY = 'stride_health_history';
 const SLEEP_KEY = 'lastSleep';
@@ -276,19 +284,16 @@ async function fetchTodayBasalEnergy(): Promise<number | null> {
   }
 }
 
+/**
+ * Erholungs-Score 0-100. Die Rechnung liegt in utils/scoreBreakdown.ts, damit Score und
+ * die Aufschlüsselung "Warum dieser Wert?" garantiert dieselbe Formel verwenden (und das
+ * Modul unter ts-jest testbar bleibt). Signatur und Ergebnis sind unverändert.
+ */
 export function calcRecovery(d: DayHealth, avgHRV: number | null): number {
-  let score = 0; let w = 0;
-  if (d.hrv !== null) {
-    const base = avgHRV ?? 55;
-    score += Math.min(100, Math.max(0, (d.hrv / base) * 80)) * 0.40; w += 0.40;
-  }
-  if (d.restingHR !== null) {
-    score += Math.min(100, Math.max(0, ((80 - d.restingHR) / 30) * 100)) * 0.25; w += 0.25;
-  }
-  const hp = Math.min(100, (d.sleepHours / 8) * 100);
-  const qp = ((d.sleepQuality - 1) / 4) * 100;
-  score += (hp * 0.6 + qp * 0.4) * 0.35; w += 0.35;
-  return w > 0 ? Math.round(score / w) : 0;
+  return recoveryBreakdown(
+    { hrv: d.hrv, restingHR: d.restingHR, sleepHours: d.sleepHours, sleepQuality: d.sleepQuality },
+    avgHRV,
+  ).score;
 }
 
 function computeBaselines(history: DayHealth[], excludeDate: string): { hrvBaseline: number | null; rhrBaseline: number | null } {
@@ -410,27 +415,27 @@ export interface TrainingMonotonyResult {
   missingAgeWorkouts: number;  // avgHeartRate+RuheHR da, aber Profil-Alter fehlt (nutzerseitig behebbar)
 }
 
+/** Ruhepuls für den Tag eines Workouts: bevorzugt der Wert desselben Tages, sonst der
+ *  Durchschnitt der gesamten Historie. null, wenn es gar keinen Ruhepuls gibt. */
+function restingHRResolver(history: DayHealth[]): (dateStr: string) => number | null {
+  return (dateStr: string) => {
+    const day = dateStr.slice(0, 10);
+    const sameDay = history.find(h => h.date === day && h.restingHR !== null && h.restingHR !== undefined);
+    if (sameDay) return sameDay.restingHR as number;
+    const all = history.map(h => h.restingHR).filter((v): v is number => v !== null && v !== undefined);
+    return all.length ? all.reduce((a, b) => a + b, 0) / all.length : null;
+  };
+}
+
+/** Maximalpuls nach Fox (220 − Alter). null, wenn kein Alter im Profil hinterlegt ist. */
+export function maxHeartRateFor(ageYears: number | null): number | null {
+  return ageYears !== null && ageYears > 0 ? 220 - ageYears : null;
+}
+
 /**
  * Trainingsmonotonie & -Strain (Foster-Modell) über die letzten `days` Tage.
- * Tagesbelastung = Summe aus duration(min) × Intensitätsfaktor(0-1) pro Workout des Tages;
- * Ruhetage zählen bewusst als 0 (nicht ausgeschlossen) — sie sind für die Streuung
- * entscheidend, ohne sie wäre "jeden Tag gleich hart trainiert" nicht von "hart + genug
- * Ruhetage" unterscheidbar.
- *
- * Intensitätsfaktor-Quelle pro Workout:
- *  - Gym/Judo: der bereits vorhandene `score`/100 (0-100-Komposit aus Intensität-vs-1RM bzw.
- *    Kampf-Leistung, Volumen, Dauer, Sätzen).
- *  - Apple-Health-Cardio/Run ohne `score`: %HRR nach Karvonen =
- *    (avgHeartRate − RuheHR) / (maxHR − RuheHR), mit maxHR = 220 − Alter (Fox-Formel).
- *    Fehlt avgHeartRate ODER RuheHR (beides Apple-Health-Datenlücken) → Workout wird aus dem
- *    Load-Score ausgeschlossen und in `missingHRWorkouts` gezählt. Ist Alter nicht im Profil
- *    hinterlegt (einzige hier nutzerseitig leicht nachtragbare Lücke) → ausgeschlossen und
- *    separat in `missingAgeWorkouts` gezählt, damit die UI beide Fälle unterschiedlich
- *    kommunizieren kann.
- *
- * Monotonie = Mittelwert(Tagesbelastung) / Stichproben-SD(Tagesbelastung); Strain = Mittelwert × Monotonie.
- * `null` wenn die Belastung im Fenster komplett gleichförmig ist (SD = 0) — der Quotient wäre
- * dann undefiniert/unendlich, keine Scheinpräzision.
+ * Die Rechnung liegt in utils/trainingLoad.ts, damit der Belastungs-Ring auf der Startseite
+ * dieselbe Tagesbelastung verwendet. Signatur und Ergebnis sind unverändert.
  */
 export function calcTrainingMonotony(
   workouts: MonotonyWorkoutInput[],
@@ -438,70 +443,35 @@ export function calcTrainingMonotony(
   ageYears: number | null,
   days: number
 ): TrainingMonotonyResult {
-  const cutoff = Date.now() - days * 24 * 3600000;
-  const inWindow = workouts.filter(w => new Date(w.date).getTime() >= cutoff);
-
-  const restingHRFor = (dateStr: string): number | null => {
-    const day = dateStr.slice(0, 10);
-    const sameDay = history.find(h => h.date === day && h.restingHR !== null && h.restingHR !== undefined);
-    if (sameDay) return sameDay.restingHR as number;
-    const all = history.map(h => h.restingHR).filter((v): v is number => v !== null && v !== undefined);
-    return all.length ? all.reduce((a, b) => a + b, 0) / all.length : null;
-  };
-
-  const maxHR = ageYears !== null && ageYears > 0 ? 220 - ageYears : null;
-
-  let missingHRWorkouts = 0;
-  let missingAgeWorkouts = 0;
-
-  const loadByDay = new Map<string, number>();
-  for (let i = 0; i < days; i++) {
-    const d = new Date(Date.now() - i * 24 * 3600000).toISOString().slice(0, 10);
-    loadByDay.set(d, 0);
-  }
-
-  for (const w of inWindow) {
-    const day = w.date.slice(0, 10);
-    let factor: number | null = null;
-
-    if (w.score !== undefined && w.score !== null) {
-      factor = Math.max(0, Math.min(1, w.score / 100));
-    } else if (w.avgHeartRate !== undefined && w.avgHeartRate !== null) {
-      const rhr = restingHRFor(w.date);
-      if (rhr === null) {
-        missingHRWorkouts++;
-      } else if (maxHR === null || maxHR <= rhr) {
-        missingAgeWorkouts++;
-      } else {
-        factor = Math.max(0, Math.min(1, (w.avgHeartRate - rhr) / (maxHR - rhr)));
-      }
-    } else {
-      missingHRWorkouts++;
-    }
-
-    if (factor !== null) {
-      loadByDay.set(day, (loadByDay.get(day) ?? 0) + w.duration * factor);
-    }
-  }
-
-  const loads = Array.from(loadByDay.values());
-  const mean = loads.reduce((a, b) => a + b, 0) / loads.length;
-  const variance = loads.length > 1
-    ? loads.reduce((s, v) => s + (v - mean) ** 2, 0) / (loads.length - 1)
-    : 0;
-  const stdDev = Math.sqrt(variance);
-
-  const monotony = stdDev > 0 ? Math.round((mean / stdDev) * 100) / 100 : null;
-  const strain = monotony !== null ? Math.round(mean * monotony) : null;
-
+  const daily = computeDailyLoads(workouts, days, {
+    restingHRFor: restingHRResolver(history),
+    maxHR: maxHeartRateFor(ageYears),
+  });
+  const { monotony, strain } = monotonyFromLoads(daily.loads.map(l => l.load));
   return {
     monotony,
     strain,
-    totalWorkouts: inWindow.length,
-    countedWorkouts: inWindow.length - missingHRWorkouts - missingAgeWorkouts,
-    missingHRWorkouts,
-    missingAgeWorkouts,
+    totalWorkouts: daily.totalWorkouts,
+    countedWorkouts: daily.countedWorkouts,
+    missingHRWorkouts: daily.missingHRWorkouts,
+    missingAgeWorkouts: daily.missingAgeWorkouts,
   };
+}
+
+/**
+ * Tagesbelastung der letzten `days` Tage — Eingabe für den Belastungs-Ring und die
+ * Tagesempfehlung. Nutzt dieselbe Foster-Logik wie calcTrainingMonotony().
+ */
+export function getDailyTrainingLoads(
+  workouts: MonotonyWorkoutInput[],
+  history: DayHealth[],
+  ageYears: number | null,
+  days: number
+) {
+  return computeDailyLoads(workouts, days, {
+    restingHRFor: restingHRResolver(history),
+    maxHR: maxHeartRateFor(ageYears),
+  });
 }
 
 /**
@@ -550,67 +520,20 @@ function sleepComponentScore(sleepHours: number, sleepQuality: number): number {
   return Math.round(hp * 0.6 + qp * 0.4);
 }
 
-// Absolute Zielwerte für einen gesunden Erwachsenen (statt Anteil an der eigenen Gesamtschlafzeit
-// — sonst kann eine kurze Nacht mit hohem *Prozent*-Anteil Tiefschlaf/REM denselben oder einen
-// höheren Score bekommen als eine lange Nacht mit mehr *absoluten* Tiefschlaf-/REM-Minuten).
-const DEEP_TARGET_MIN = 90;  // ~90min Tiefschlaf/Nacht ist ein gängiger Zielwert für Erwachsene
-const REM_TARGET_MIN = 105;  // ~105min REM/Nacht
-
-// Dauer-Komponente: eigenständige Kurve statt eines flachen 100%-Plateaus von 5h-9h, damit eine
-// 5h-Nacht spürbar schlechter bewertet wird als eine 8h-Nacht. Optimalbereich 7-9h orientiert
-// sich an der NSF-Empfehlung für Erwachsene; unter 4h bzw. ab 10h gibt es 0 Punkte.
-const DUR_FLOOR_MIN = 240;     // 4h → 0%
-const DUR_OPTIMAL_LOW_MIN = 420;  // 7h → Beginn 100%-Bereich
-const DUR_OPTIMAL_HIGH_MIN = 540; // 9h → Ende 100%-Bereich
-const DUR_CEIL_MIN = 600;      // 10h → 0% (Overschlafen)
-
-function durationScore(schlafMin: number): number {
-  if (schlafMin < DUR_FLOOR_MIN) return 0;
-  if (schlafMin < DUR_OPTIMAL_LOW_MIN) {
-    return ((schlafMin - DUR_FLOOR_MIN) / (DUR_OPTIMAL_LOW_MIN - DUR_FLOOR_MIN)) * 100;
-  }
-  if (schlafMin <= DUR_OPTIMAL_HIGH_MIN) return 100;
-  if (schlafMin < DUR_CEIL_MIN) {
-    return (1 - (schlafMin - DUR_OPTIMAL_HIGH_MIN) / (DUR_CEIL_MIN - DUR_OPTIMAL_HIGH_MIN)) * 100;
-  }
-  return 0;
-}
-
 /**
  * Sleep Score 0-100: Tiefschlaf 30% · Dauer 25% · REM 20% · HRV 15% · tiefster Puls 10%.
  * Geteilte Formel zwischen manuellem Sleep Log (app/sleep.tsx) und Apple Health Import.
- * Tiefschlaf/REM werden gegen absolute Zielminuten bewertet (DEEP_TARGET_MIN/REM_TARGET_MIN),
- * NICHT als Anteil an der eigenen Gesamtschlafzeit — sonst könnte eine kurze Nacht mit hohem
- * *Prozent*-Anteil denselben Score wie eine lange Nacht mit mehr *absoluten* Minuten bekommen.
- * hrv/tiefsterPuls sind nullable: fehlt einer der beiden (z.B. weil Apple Health aktuell keine
- * HRV-Samples liefert), fällt NICHT stillschweigend ein erfundener Wert (0) in die Rechnung —
- * das würde HRV als schlechtestmöglichen Messwert werten und den Score künstlich drücken.
- * Stattdessen wird die fehlende Gewichtung auf die übrigen Komponenten umgelegt (dieselbe
- * Renormalisierung wie in calcRecovery(): gewichtete Summe geteilt durch die Summe der
- * tatsächlich vorhandenen Gewichte — dadurch bleibt 100 weiterhin erreichbar, statt bei
- * fehlendem HRV z.B. bei 85 gedeckelt zu sein).
+ * Die Rechnung liegt in utils/scoreBreakdown.ts — derselbe Grund wie bei calcRecovery():
+ * Score und Aufschlüsselung dürfen nicht auseinanderlaufen. Signatur und Ergebnis sind
+ * unverändert, insbesondere die Renormalisierung bei fehlendem HRV/Puls.
  */
-export function calculateSleepScore(data: {
-  schlafMin: number; tiefZeit: number; remZeit: number;
-  hrv: number | null; tiefsterPuls: number | null; avgPuls: number;
-}): number {
-  const { schlafMin, tiefZeit, remZeit, hrv, tiefsterPuls } = data;
-  const deepPct = Math.min(tiefZeit / DEEP_TARGET_MIN, 1) * 100;
-  const durPct = durationScore(schlafMin);
-  const remPct = Math.min(remZeit / REM_TARGET_MIN, 1) * 100;
-
-  let score = 0, w = 0;
-  score += deepPct * 0.30; w += 0.30;
-  score += durPct * 0.25; w += 0.25;
-  score += remPct * 0.20; w += 0.20;
-  if (hrv !== null) {
-    score += Math.min(hrv / 75, 1) * 100 * 0.15; w += 0.15;
-  }
-  if (tiefsterPuls !== null) {
-    score += Math.max(0, Math.min((65 - tiefsterPuls) / 25, 1)) * 100 * 0.10; w += 0.10;
-  }
-  return w > 0 ? Math.round(score / w) : 0;
+export function calculateSleepScore(data: SleepScoreInput): number {
+  return sleepScoreBreakdown(data).score;
 }
+
+/** Aufschlüsselung der beiden Tages-Scores für "Warum dieser Wert?". */
+export { recoveryBreakdown, sleepScoreBreakdown };
+export type { ScoreBreakdown };
 
 export interface TrainingReadiness {
   score: number;

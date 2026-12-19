@@ -4,6 +4,7 @@
 
 import BackButton from '@/components/BackButton';
 import { Card } from '@/components/Card';
+import { EmptyState } from '@/components/EmptyState';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -143,17 +144,21 @@ export default function WeightScreen() {
             <Text style={styles.title}>Gewicht</Text>
           </View>
 
-          <View style={styles.statsGrid}>
-            {stats.map(stat => (
-              <Card key={stat.label} padding="sm" style={styles.statCard}>
-                <View style={styles.statValueRow}>
-                  <Text style={styles.statValue}>{stat.value}</Text>
-                  <Text style={styles.statUnit}>{stat.unit}</Text>
-                </View>
-                <Text style={styles.statLabel}>{stat.label}</Text>
-              </Card>
-            ))}
-          </View>
+          {/* Kacheln nur, wenn es überhaupt ein Gewicht gibt — vier Mal "—" ist keine
+              Information, sondern Platzhalter. */}
+          {currentWeight > 0 && (
+            <View style={styles.statsGrid}>
+              {stats.map(stat => (
+                <Card key={stat.label} padding="sm" style={styles.statCard}>
+                  <View style={styles.statValueRow}>
+                    <Text style={styles.statValue}>{stat.value}</Text>
+                    <Text style={styles.statUnit}>{stat.unit}</Text>
+                  </View>
+                  <Text style={styles.statLabel}>{stat.label}</Text>
+                </Card>
+              ))}
+            </View>
+          )}
 
           {last30.length >= 2 && (
             <Card style={styles.section}>
@@ -234,12 +239,14 @@ export default function WeightScreen() {
           )}
 
           {entries.length === 0 && (
-            <Card tone="flat" style={styles.section}>
-              <Text style={styles.emptyTitle}>Noch keine Einträge</Text>
-              <Text style={styles.emptyText}>
-                Trage dein Gewicht morgens nüchtern ein — ab zwei Einträgen zeigt Stride hier den Verlauf.
-              </Text>
-            </Card>
+            <EmptyState
+              title="Noch keine Gewichtsdaten"
+              description="Trage dein Gewicht morgens nüchtern ein, vor dem Frühstück. Das ist der Zeitpunkt mit der geringsten Schwankung."
+              actionLabel="Gewicht eintragen"
+              onAction={() => setShowModal(true)}
+              hint="Ab zwei Einträgen zeichnet Stride hier den Verlauf."
+              style={styles.section}
+            />
           )}
 
           <View style={{ height: space.xxl * 2 }} />
@@ -331,8 +338,6 @@ function getStyles(theme: ReturnType<typeof getFullPalette>) {
     deleteBtn: { width: 28, height: 28, borderRadius: radius.pill, backgroundColor: theme.cardSecondary, alignItems: 'center', justifyContent: 'center' },
     deleteBtnText: { ...type.body, color: theme.textSecondary, lineHeight: 20 },
 
-    emptyTitle: { ...type.heading, color: theme.textPrimary, marginBottom: space.xs },
-    emptyText: { ...type.body, color: theme.textSecondary },
 
     modalCard: {
       backgroundColor: theme.card, borderTopLeftRadius: space.xl, borderTopRightRadius: space.xl,

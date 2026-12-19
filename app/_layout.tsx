@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Redirect, Slot, usePathname } from 'expo-router';
-import React, { Component, type ReactNode, useCallback, useEffect, useState } from 'react';
+import React, { Component, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { MorningSheet } from '../components/MorningSheet';
@@ -40,6 +40,12 @@ export default function RootLayout() {
   const [ready, setReady] = useState(false);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [morningOpen, setMorningOpen] = useState(false);
+  /**
+   * Hat der Nutzer das Sheet in dieser Sitzung weggewischt? Dann nicht erneut automatisch
+   * öffnen — sonst springt es bei jedem Wechsel in den Vordergrund wieder auf. Die Karte
+   * "Morgen-Check offen" auf der Startseite bleibt der Weg zurück.
+   */
+  const morningDismissed = useRef(false);
   const pathname = usePathname();
 
   /**
@@ -48,6 +54,7 @@ export default function RootLayout() {
    * Startseite zeigt dann die Karte "Morgen-Check offen".
    */
   const checkMorning = useCallback(async () => {
+    if (morningDismissed.current) return;
     try {
       const [rawSleep, saved] = await Promise.all([
         AsyncStorage.getItem('lastSleep'),
@@ -121,7 +128,7 @@ export default function RootLayout() {
             )}
             <MorningSheet
               visible={showMorning}
-              onClose={() => setMorningOpen(false)}
+              onClose={() => { morningDismissed.current = true; setMorningOpen(false); }}
               onSaved={() => setMorningOpen(false)}
             />
           </OnboardingContext.Provider>

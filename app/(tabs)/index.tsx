@@ -1,181 +1,265 @@
 // app/(tabs)/index.tsx
-// Startseite. Feste Kartenreihenfolge — die frühere Layout-Konfiguration
-// (EditHomeCardsModal + utils/homeLayout.ts) ist entfallen.
+// Startseite: drei Ringe, ein Satz, darunter das Nötigste.
+// Body Battery und Stress sind hier bewusst nicht mehr vertreten — die Rechenfunktionen
+// bleiben in utils/applehealth.ts, weil die Widgets sie verwenden.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
-  Animated, Dimensions, Keyboard, KeyboardAvoidingView, Modal,
-  Platform, ScrollView, StyleSheet, Text, TextInput,
-  TouchableOpacity, View,
+  Animated, Dimensions, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
-import { GradientBar } from '../../components/GradientBar';
+import Svg, { Path } from 'react-native-svg';
+import { AdviceCard } from '../../components/AdviceCard';
+import { BaselineHint } from '../../components/BaselineHint';
+import { Card } from '../../components/Card';
+import { EmptyState } from '../../components/EmptyState';
 import { MorningSheet } from '../../components/MorningSheet';
-import { translateMuscle } from '../../constants/LanguageContext';
+import { ScoreRing } from '../../components/ScoreRing';
+import { ScoreSheet } from '../../components/ScoreSheet';
+import { radius, space, statusColors, statusForHigher, type } from '../../constants/design';
 import { getFullPalette, THEME_MODES, useAppTheme } from '../../constants/ThemeContext';
-import { getTrainingReadiness, recalcBodyBattery, TrainingReadiness } from '../../utils/applehealth';
-import { hasMorningEntry } from '../../utils/morningStore';
+import {
+  calcHRVCoefficientOfVariation, calcSleepDebt, checkEarlyWarningSignal,
+  type DayHealth, getDailyTrainingLoads, recalcBodyBattery,
+  recoveryBreakdown, sleepScoreBreakdown,
+} from '../../utils/applehealth';
+import {
+  type BaselineResult, compareToBaseline, describeComparison, rollingBaseline,
+} from '../../utils/baseline';
+import { buildDailyAdvice, type DailyAdvice } from '../../utils/dailyAdvice';
+import { buildDaySummary } from '../../utils/daySummary';
+import { dayKey } from '../../utils/morningFlow';
+import { getMorningEntry, hasMorningEntry } from '../../utils/morningStore';
 import { getEffectiveNutritionGoal } from '../../utils/nutritionGoal';
+import { type ScoreBreakdown } from '../../utils/scoreBreakdown';
+import { loadVsBaseline, type LoadVsBaseline, monotonyFromLoads } from '../../utils/trainingLoad';
 import { syncWidgetData } from '../../utils/widgetData';
 
 const W = Dimensions.get('window').width;
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const LOAD_WINDOW_DAYS = 28;
 
-function isToday(d: string) {
-  const t = new Date(), dd = new Date(d);
-  return dd.getDate() === t.getDate() && dd.getMonth() === t.getMonth() && dd.getFullYear() === t.getFullYear();
-}
-function formatTime(raw: string): string {
-  if (!raw) return '—';
-  if (/^\d{2}:\d{2}$/.test(raw)) return raw;
-  try {
-    const d = new Date(raw);
-    if (isNaN(d.getTime())) return '—';
-    return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', hour12: false });
-  } catch { return '—'; }
-}
-function todayKey() { return new Date().toISOString().slice(0, 10); }
-
-// Renormalisiert die Gewichtung auf die tatsächlich vorhandenen Komponenten, statt einen
-// erfundenen Neutralwert (50) für fehlende Check-in-/Battery-Daten einzusetzen — dasselbe Pattern
-// wie in calculateSleepScore()/calcRecovery() (utils/applehealth.ts). Ein erfundener Neutralwert
-// würde einen z.B. exzellenten Sleep Score künstlich Richtung Mittelmaß ziehen, nur weil an dem
-// Tag noch kein Check-in gemacht wurde.
-function calcScore(checkin: any, sleep: any, battery: any): number {
-  let score = 0, w = 0;
-  if (sleep?.sleepScore != null) {
-    score += sleep.sleepScore * 0.30; w += 0.30;
-  }
-  if (checkin) {
-    const e  = checkin.energie * 20;
-    const st = (6 - checkin.stress) * 20;
-    const m  = checkin.motivation * 20;
-    score += e * 0.20 + st * 0.20 + m * 0.15; w += 0.20 + 0.20 + 0.15;
-  }
-  if (battery?.level != null) {
-    score += battery.level * 0.15; w += 0.15;
-  }
-  return w > 0 ? Math.round(score / w) : 0;
-}
-function scoreColor(s: number, accent: string): string {
-  if (s >= 80) return '#4ADE80';
-  if (s >= 65) return accent;
-  if (s >= 45) return '#FBBF24';
-  if (s > 0)   return '#F87171';
-  return 'rgba(128,128,128,0.3)';
+function isToday(dateStr?: string | null): boolean {
+  if (!dateStr) return false;
+  const d = new Date(dateStr);
+  return !isNaN(d.getTime()) && d.toDateString() === new Date().toDateString();
 }
 
-
-function Ring({ value, size, stroke, color, track, children }: {
-  value: number; size: number; stroke: number; color: string; track: string; children?: React.ReactNode;
-}) {
-  const r = (size - stroke) / 2;
-  const circ = 2 * Math.PI * r;
-  const anim = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.timing(anim, { toValue: Math.min(value, 100) / 100, duration: 1200, useNativeDriver: false }).start();
-  }, [value]);
-  const dash = anim.interpolate({ inputRange: [0,1], outputRange: [circ, 0] });
-  return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <Svg width={size} height={size} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
-        <Circle cx={size/2} cy={size/2} r={r} fill="none" stroke={track} strokeWidth={stroke} />
-        <AnimatedCircle cx={size/2} cy={size/2} r={r} fill="none" stroke={color} strokeWidth={stroke}
-          strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={dash} />
-      </Svg>
-      {children}
-    </View>
-  );
+function formatDate(iso?: string | null): string {
+  if (!iso) return '–';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '–';
+  return d.toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
 }
 
-function SectionLabel({ label, light }: { label: string; light?: boolean }) {
-  return (
-    <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2.5, textTransform: 'uppercase',
-      marginBottom: 10, color: light ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.3)' }}>{label}</Text>
-  );
+function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 5) return 'Gute Nacht';
+  if (h < 12) return 'Guten Morgen';
+  if (h < 18) return 'Guten Tag';
+  return 'Guten Abend';
 }
-function StatPill({ label, value, color, light }: { label: string; value: string; color: string; light?: boolean }) {
-  return (
-    <View style={{ alignItems: 'center', flex: 1 }}>
-      <Text style={{ fontSize: 15, fontWeight: '700', color, letterSpacing: -0.3 }}>{value}</Text>
-      <Text style={{ fontSize: 9, color: light ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.35)',
-        textTransform: 'uppercase', letterSpacing: 1, marginTop: 3, fontWeight: '600' }}>{label}</Text>
-    </View>
-  );
+
+interface HomeData {
+  sleepBreakdown: ScoreBreakdown | null;
+  recoveryBreakdownResult: ScoreBreakdown | null;
+  hrvBaseline: BaselineResult;
+  hrvToday: number | null;
+  load: LoadVsBaseline;
+  morningPending: boolean;
+  kcalEaten: number;
+  kcalGoal: number;
+  lastWorkoutDate: string | null;
+  weight: number | null;
+  advice: DailyAdvice | null;
 }
-function PillDivider({ light }: { light?: boolean }) {
-  return <View style={{ width: 1, height: 28, backgroundColor: light ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)' }} />;
-}
+
+const EMPTY_DATA: HomeData = {
+  sleepBreakdown: null,
+  recoveryBreakdownResult: null,
+  hrvBaseline: { median: null, count: 0, required: 5, windowDays: 28, ready: false },
+  hrvToday: null,
+  load: { percent: null, acute7: 0, usual7: null, daysOfHistory: 0, ready: false },
+  morningPending: false,
+  kcalEaten: 0,
+  kcalGoal: 0,
+  lastWorkoutDate: null,
+  weight: null,
+  advice: null,
+};
 
 export default function HomeScreen() {
   const { colors, mode, setMode } = useAppTheme();
-  const [checkin,   setCheckin]   = useState<any>(null);
-  const [sleep,     setSleep]     = useState<any>(null);
-  const [battery,   setBattery]   = useState<any>(null);
-  const [profile,   setProfile]   = useState<any>(null);
-  const [nutrition, setNutrition] = useState<any>(null);
-  const [muscles,   setMuscles]   = useState<any>({});
-  const [menuOpen,  setMenuOpen]  = useState(false);
-  const [themePicker,  setThemePicker]  = useState(false);
-  const [readiness,    setReadiness]    = useState<TrainingReadiness | null>(null);
-  /** Schlaf von heute ist da, der Morgen-Check aber noch nicht gespeichert. */
-  const [morningPending, setMorningPending] = useState(false);
-  const [morningOpen,    setMorningOpen]    = useState(false);
+  const theme = getFullPalette(colors);
+  const status = statusColors(colors.isDark);
+  const s = styles(theme);
 
-  const fade     = useRef(new Animated.Value(0)).current;
-  const menuX    = useRef(new Animated.Value(W)).current;
+  const [data, setData] = useState<HomeData>(EMPTY_DATA);
+  const [profile, setProfile] = useState<any>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [themePicker, setThemePicker] = useState(false);
+  const [morningOpen, setMorningOpen] = useState(false);
+  const [sheet, setSheet] = useState<'sleep' | 'recovery' | null>(null);
+
+  const fade = useRef(new Animated.Value(0)).current;
+  const menuX = useRef(new Animated.Value(W)).current;
   const menuFade = useRef(new Animated.Value(0)).current;
+
+  const loadAll = useCallback(async () => {
+    try {
+      const today = dayKey(new Date());
+      await recalcBodyBattery();
+
+      const [rawSleep, rawHealth, rawProfile, rawNutrition, goal, morningDone, rawWorkouts, rawWeight, rawSleepHistory, morningEntry] =
+        await Promise.all([
+          AsyncStorage.getItem('lastSleep'),
+          AsyncStorage.getItem('stride_health_history'),
+          AsyncStorage.getItem('profile'),
+          AsyncStorage.getItem(`nutrition_${today}`),
+          getEffectiveNutritionGoal(),
+          hasMorningEntry(),
+          AsyncStorage.getItem('workouts'),
+          AsyncStorage.getItem('weightHistory'),
+          AsyncStorage.getItem('sleepHistory'),
+          getMorningEntry(),
+        ]);
+
+      const prof = rawProfile ? JSON.parse(rawProfile) : null;
+      setProfile(prof);
+
+      const history: DayHealth[] = rawHealth ? JSON.parse(rawHealth) : [];
+      const todayEntry = history.find(h => h.date === today) ?? null;
+
+      // HRV-Baseline über die eigenen letzten Tage — ohne den heutigen Wert, sonst
+      // vergleicht man den Tag mit sich selbst.
+      const hrvBaseline = rollingBaseline(
+        history.filter(h => h.date !== today).map(h => ({ date: h.date, value: h.hrv })),
+      );
+
+      const sleep = rawSleep ? JSON.parse(rawSleep) : null;
+      const sleepIsToday = isToday(sleep?.date);
+      const sleepBreakdown = sleepIsToday
+        ? sleepScoreBreakdown({
+            schlafMin: sleep.schlafMin ?? Math.round((sleep.schlafStunden ?? 0) * 60),
+            tiefZeit: sleep.deep ?? 0,
+            remZeit: sleep.rem ?? 0,
+            hrv: sleep.hrv ?? null,
+            tiefsterPuls: sleep.tiefsterPuls ?? sleep.restingHR ?? null,
+            avgPuls: sleep.avgPuls ?? 0,
+          })
+        : null;
+
+      // Erholung nur zeigen, wenn für heute überhaupt ein Messwert existiert.
+      const hasAnyRecoveryInput = !!todayEntry
+        && (todayEntry.hrv !== null || todayEntry.restingHR !== null || todayEntry.sleepHours > 0);
+      const recoveryResult = hasAnyRecoveryInput && todayEntry
+        ? recoveryBreakdown(
+            {
+              hrv: todayEntry.hrv,
+              restingHR: todayEntry.restingHR,
+              sleepHours: todayEntry.sleepHours,
+              sleepQuality: todayEntry.sleepQuality,
+            },
+            hrvBaseline.median,
+          )
+        : null;
+
+      const workouts = rawWorkouts ? JSON.parse(rawWorkouts) : [];
+      const age = prof?.age ? Number.parseInt(prof.age, 10) : null;
+      const daily = getDailyTrainingLoads(
+        workouts,
+        history,
+        Number.isFinite(age) ? age : null,
+        LOAD_WINDOW_DAYS,
+      );
+      const load = loadVsBaseline(daily.loads);
+
+      const lastWorkoutDate = workouts.length
+        ? workouts.reduce(
+            (latest: string | null, w: { date: string }) =>
+              !latest || new Date(w.date).getTime() > new Date(latest).getTime() ? w.date : latest,
+            null as string | null,
+          )
+        : null;
+
+      const nutriLog = rawNutrition ? JSON.parse(rawNutrition) : null;
+      const kcalEaten = Math.round(
+        (nutriLog?.entries ?? []).reduce((sum: number, e: any) => sum + (e.macros?.kcal ?? 0), 0),
+      );
+
+      const weightHistory = rawWeight ? JSON.parse(rawWeight) : [];
+      const weight = weightHistory.length ? weightHistory[weightHistory.length - 1].weight : null;
+
+      // ── Tagesempfehlung ──────────────────────────────────────────────────────
+      // Die Schlafschuld mischt bewusst beide Quellen: sleepHours in
+      // stride_health_history wird nur beim Apple-Health-Sync gefüllt, manuell
+      // geloggter Schlaf landet in sleepHistory (siehe calcSleepDebt).
+      const sleepHistory: { date?: string; schlafStunden?: number }[] =
+        rawSleepHistory ? JSON.parse(rawSleepHistory) : [];
+      const debtEntries = [
+        ...history.map(h => ({ date: h.date, hours: h.sleepHours })),
+        ...sleepHistory
+          .filter(h => typeof h.date === 'string')
+          .map(h => ({ date: h.date as string, hours: h.schlafStunden ?? 0 })),
+      ];
+
+      const rhrBaseline = rollingBaseline(
+        history.filter(h => h.date !== today).map(h => ({ date: h.date, value: h.restingHR })),
+      );
+      const earlyWarning = todayEntry
+        ? checkEarlyWarningSignal(history, {
+            hrv: todayEntry.hrv,
+            restingHR: todayEntry.restingHR,
+            date: todayEntry.date,
+          })
+        : null;
+
+      const { monotony } = monotonyFromLoads(daily.loads.map(l => l.load));
+      const todayKeyPrefix = today;
+      const trainedToday = workouts.some(
+        (w: { date: string }) => typeof w.date === 'string' && w.date.slice(0, 10) === todayKeyPrefix,
+      );
+
+      const advice = buildDailyAdvice({
+        recovery: recoveryResult?.score ?? null,
+        hrvDeltaPct: compareToBaseline(todayEntry?.hrv ?? null, hrvBaseline).deltaPct,
+        hrvBaselineReady: hrvBaseline.ready,
+        hrvSkippedToday: morningEntry !== null && morningEntry.hrv === null,
+        hrvCvPct: calcHRVCoefficientOfVariation(history, 7),
+        restingHRDeltaBpm: compareToBaseline(todayEntry?.restingHR ?? null, rhrBaseline).deltaAbs,
+        earlyWarningActive: earlyWarning?.active ?? false,
+        sleepDebtHours: calcSleepDebt(debtEntries, 28),
+        monotony,
+        loadPercent: load.percent,
+        yesterdayTags: morningEntry?.tags ?? [],
+        trainedToday,
+      });
+
+      setData({
+        sleepBreakdown,
+        recoveryBreakdownResult: recoveryResult,
+        hrvBaseline,
+        hrvToday: todayEntry?.hrv ?? null,
+        load,
+        morningPending: !morningDone && sleepIsToday,
+        kcalEaten,
+        kcalGoal: goal.kcal,
+        lastWorkoutDate,
+        weight,
+        advice,
+      });
+
+      syncWidgetData().catch(() => {});
+    } catch {
+      // Startseite bleibt bedienbar, auch wenn Teile nicht geladen werden konnten.
+    }
+  }, []);
 
   useFocusEffect(useCallback(() => {
     loadAll();
     fade.setValue(0);
-    Animated.timing(fade, { toValue: 1, duration: 500, useNativeDriver: true }).start();
-  }, []));
-
-  async function loadAll() {
-    try {
-      const today = todayKey();
-      await recalcBodyBattery();
-
-      const [rc, rs, rb, rp, rn, effectiveGoal, morningDone, rm] = await Promise.all([
-        AsyncStorage.getItem('lastCheckin'),
-        AsyncStorage.getItem('lastSleep'),
-        AsyncStorage.getItem('batteryData'),
-        AsyncStorage.getItem('profile'),
-        AsyncStorage.getItem(`nutrition_${today}`),
-        getEffectiveNutritionGoal(),
-        hasMorningEntry(),
-        AsyncStorage.getItem('muscleRecovery'),
-      ]);
-      // lastCheckin wird nicht mehr geschrieben (checkin.tsx ist entfallen), aber weiterhin
-      // gelesen: calcScore() renormalisiert ohne Check-in-Werte, Altbestand bleibt also gültig.
-      if (rc) { const c = JSON.parse(rc); if (isToday(c.date ?? '')) setCheckin(c); }
-      if (rs) { const s = JSON.parse(rs); if (isToday(s.date ?? '')) setSleep(s); }
-      if (rb) { const b = JSON.parse(rb); if (isToday(b.date ?? '')) setBattery(b); }
-      if (rp) setProfile(JSON.parse(rp));
-      const nutriLog = rn ? JSON.parse(rn) : null;
-      const nutriEntries: any[] = nutriLog?.entries ?? [];
-      const nutriTotals = nutriEntries.reduce((s: any, e: any) => ({
-        kcal: s.kcal + (e.macros?.kcal ?? 0),
-        protein: s.protein + (e.macros?.protein ?? 0),
-        carbs: s.carbs + (e.macros?.carbs ?? 0),
-        fat: s.fat + (e.macros?.fat ?? 0),
-      }), { kcal: 0, protein: 0, carbs: 0, fat: 0 });
-      setNutrition({
-        goal: effectiveGoal.kcal,
-        eaten: Math.round(nutriTotals.kcal),
-        protein: Math.round(nutriTotals.protein),
-        carbs: Math.round(nutriTotals.carbs),
-        fat: Math.round(nutriTotals.fat),
-      });
-      if (rm) setMuscles(JSON.parse(rm));
-      setMorningPending(!morningDone && isToday(rs ? JSON.parse(rs)?.date : undefined));
-      setReadiness(await getTrainingReadiness());
-      syncWidgetData().catch(() => {});
-    } catch {}
-  }
+    Animated.timing(fade, { toValue: 1, duration: 400, useNativeDriver: true }).start();
+  }, [loadAll]));
 
   function openMenu() {
     setMenuOpen(true);
@@ -191,343 +275,238 @@ export default function HomeScreen() {
     ]).start(() => setMenuOpen(false));
   }
 
-  const score      = calcScore(checkin, sleep, battery);
-  const sc         = scoreColor(score, colors.accent);
-  const name       = profile?.name?.split(' ')[0] ?? 'Athlet';
-  const initial    = name.charAt(0).toUpperCase();
-  const sleepScore = sleep?.sleepScore ?? 0;
-  const battLevel  = battery?.level ?? 0;
-  const theme      = getFullPalette(colors);
-  const isDark     = colors.isDark;
-  const textPrimary = isDark ? '#F5F0EE' : '#1A1209';
-  const textMuted   = isDark ? 'rgba(245,240,238,0.45)' : 'rgba(26,18,9,0.45)';
-  const textDim     = isDark ? 'rgba(245,240,238,0.22)' : 'rgba(26,18,9,0.22)';
-  const cardBorder  = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+  const sleepScore = data.sleepBreakdown?.score ?? null;
+  const recoveryScore = data.recoveryBreakdownResult?.score ?? null;
+  const loadPercent = data.load.percent;
 
-  const wakeDisplay = sleep?.wakeTime ? formatTime(sleep.wakeTime) : sleep?.date ? formatTime(sleep.date) : '—';
-  const bedDisplay  = sleep?.bedtime ? formatTime(sleep.bedtime) : '—';
-  const sleepHours  = sleep?.schlafStunden ?? sleep?.sleepHours ?? 0;
-  const battColor   = battLevel >= 65 ? '#4ADE80' : battLevel >= 35 ? '#FBBF24' : battLevel > 0 ? '#F87171' : textDim;
-  const kcalGoal    = nutrition?.goal ?? 2500;
-  const kcalEaten   = nutrition?.eaten ?? 0;
-  const kcalPct     = kcalGoal > 0 ? Math.min(100, Math.round((kcalEaten / kcalGoal) * 100)) : 0;
-  const MUSCLES     = ['Brust','Rücken','Schultern','Bizeps','Trizeps','Quadrizeps','Hamstrings','Gluteus','Waden','Core','Abduktoren'];
+  const summary = buildDaySummary({
+    sleepScore,
+    recovery: recoveryScore,
+    loadPercent,
+    morningPending: data.morningPending,
+  });
 
-  function getGreeting() {
-    const h = new Date().getHours();
-    if (h < 5)  return 'Gute Nacht';
-    if (h < 12) return 'Guten Morgen';
-    if (h < 18) return 'Guten Tag';
-    return 'Guten Abend';
-  }
+  const hrvComparison = describeComparison('HRV', compareToBaseline(data.hrvToday, data.hrvBaseline));
 
-  function scoreLabel(s: number) {
-    if (s >= 80) return 'Optimal';
-    if (s >= 65) return 'Gut';
-    if (s >= 45) return 'Moderat';
-    if (s > 0)   return 'Niedrig';
-    return 'Kein Eintrag';
-  }
+  // Für keinen der drei Ringe gibt es Daten und es steht auch nichts an — dann ist eine
+  // Empfehlung aus dem Nichts heraus wertlos, und der Leerzustand sagt stattdessen,
+  // woher die Werte kommen.
+  const nothingYet = sleepScore === null && recoveryScore === null
+    && loadPercent === null && !data.morningPending;
+
+  // Belastung: 100 % = so viel wie üblich. Abweichungen nach oben UND unten sind
+  // erklärungsbedürftig, deshalb ist der mittlere Bereich der grüne.
+  const loadColor = loadPercent === null
+    ? theme.textTertiary
+    : loadPercent >= 130 || loadPercent <= 60
+      ? status.mid
+      : status.good;
+
+  const name = profile?.name?.split(' ')[0] ?? 'Athlet';
+  const initial = name.charAt(0).toUpperCase();
 
   const menuItems = [
-    { label: 'Erscheinungsbild', icon: '🎨', onPress: () => { closeMenu(); setTimeout(() => setThemePicker(true), 300); }},
-    { label: 'Mein Profil',      icon: '👤', onPress: () => { closeMenu(); router.push('/profile' as any); }},
-    { label: 'Athleten-Profil',  icon: '🥇', onPress: () => { closeMenu(); router.push('/athlete-profile' as any); }},
-    { label: 'Abzeichen',        icon: '🏆', onPress: () => { closeMenu(); router.push('/achievements' as any); }},
-    { label: 'Verlauf',          icon: '📊', onPress: () => { closeMenu(); router.push('/(tabs)/history' as any); }},
-    { label: 'Freunde',          icon: '👥', onPress: () => { closeMenu(); router.push('/friends' as any); }},
-    { label: 'Fortschrittsfotos', icon: '📸', onPress: () => { closeMenu(); router.push('/progress-photos' as any); }},
+    { label: 'Erscheinungsbild', onPress: () => { closeMenu(); setTimeout(() => setThemePicker(true), 300); } },
+    { label: 'Mein Profil', onPress: () => { closeMenu(); router.push('/profile' as any); } },
+    { label: 'Athleten-Profil', onPress: () => { closeMenu(); router.push('/athlete-profile' as any); } },
+    { label: 'Verlauf', onPress: () => { closeMenu(); router.push('/(tabs)/history' as any); } },
+    // "Abzeichen" (app/achievements.tsx) ist bewusst nicht mehr im Menü — der Screen
+    // existiert weiter und bleibt per Route erreichbar, gehört aber nicht zur
+    // täglichen Nutzung.
+    { label: 'Freunde', onPress: () => { closeMenu(); router.push('/friends' as any); } },
+    { label: 'Fortschrittsfotos', onPress: () => { closeMenu(); router.push('/progress-photos' as any); } },
+    { label: 'Mitteilungen', onPress: () => { closeMenu(); router.push('/notification-settings' as any); } },
   ];
 
-  const cardBase = [s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 12, ...theme.shadow }];
+  const rows = [
+    {
+      key: 'training',
+      label: 'Training',
+      value: data.lastWorkoutDate ? `zuletzt ${formatDate(data.lastWorkoutDate)}` : 'noch kein Training',
+      route: '/training',
+    },
+    {
+      key: 'nutrition',
+      label: 'Ernährung',
+      value: data.kcalGoal > 0 ? `${data.kcalEaten} / ${data.kcalGoal} kcal` : `${data.kcalEaten} kcal`,
+      route: '/nutrition',
+    },
+    {
+      key: 'weight',
+      label: 'Gewicht',
+      value: data.weight !== null ? `${data.weight} kg` : 'noch kein Eintrag',
+      route: '/weight',
+    },
+  ];
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.scroll}>
         <Animated.View style={{ opacity: fade }}>
 
-          {/* HEADER */}
+          {/* Kopf */}
           <View style={s.header}>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 11, color: textDim, fontWeight: '600', letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 6 }}>
+              <Text style={s.caption}>
                 {new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}
               </Text>
-              <Text style={{ fontSize: 32, fontWeight: '800', color: textPrimary, letterSpacing: -1, lineHeight: 34 }}>
-                {getGreeting()}
-              </Text>
-              <Text style={{ fontSize: 13, color: textMuted, marginTop: 5, fontWeight: '500' }}>
-                Willkommen zurück, {name}
-              </Text>
+              <Text style={s.greeting}>{greeting()}</Text>
             </View>
-            <TouchableOpacity onPress={openMenu} style={[s.iconBtn, { backgroundColor: colors.card, borderColor: cardBorder }]} activeOpacity={0.7}>
+            <TouchableOpacity onPress={openMenu} style={s.menuBtn} activeOpacity={0.7}>
               <View style={{ gap: 4, alignItems: 'center' }}>
-                <View style={[s.menuLine, { backgroundColor: textPrimary }]} />
-                <View style={[s.menuLine, { width: 12, backgroundColor: textPrimary }]} />
-                <View style={[s.menuLine, { backgroundColor: textPrimary }]} />
+                <View style={s.menuLine} />
+                <View style={[s.menuLine, { width: 11 }]} />
+                <View style={s.menuLine} />
               </View>
             </TouchableOpacity>
           </View>
 
-          {/* MORGEN-CHECK OFFEN */}
-          {morningPending && (
-            <TouchableOpacity
-              onPress={() => setMorningOpen(true)}
-              style={[s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 12, ...theme.shadow }]}
-              activeOpacity={0.7}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 15, fontWeight: '600', color: textPrimary }}>Morgen-Check offen</Text>
-                  <Text style={{ fontSize: 13, color: textMuted, marginTop: 2 }}>HRV, Stimmung und Tags — unter 20 Sekunden.</Text>
-                </View>
-                <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-                  <Path d="M9 18l6-6-6-6" stroke={textMuted} strokeWidth={2} strokeLinecap="round" />
-                </Svg>
-              </View>
-            </TouchableOpacity>
+          {/* Drei Ringe */}
+          <View style={s.ringRow}>
+            <ScoreRing
+              value={sleepScore}
+              label="Schlaf"
+              reason="noch keine Schlafdaten heute"
+              color={sleepScore !== null ? statusForHigher(sleepScore, 70, 50, colors.isDark) : theme.textTertiary}
+              onPress={sleepScore !== null ? () => setSheet('sleep') : undefined}
+            />
+            <ScoreRing
+              value={recoveryScore}
+              label="Erholung"
+              reason={data.morningPending ? 'noch kein HRV heute' : 'noch keine Werte heute'}
+              color={recoveryScore !== null ? statusForHigher(recoveryScore, 70, 50, colors.isDark) : theme.textTertiary}
+              onPress={recoveryScore !== null ? () => setSheet('recovery') : undefined}
+            />
+            <ScoreRing
+              value={loadPercent}
+              unit="%"
+              label="Belastung"
+              reason={data.load.daysOfHistory === 0 ? 'noch keine Trainingsdaten' : 'Baseline wird aufgebaut'}
+              color={loadColor}
+            />
+          </View>
+
+          {/* Ein Satz zum Tag */}
+          <Text style={s.summary}>{summary}</Text>
+
+          {hrvComparison && <Text style={s.subline}>{hrvComparison}</Text>}
+          {!data.hrvBaseline.ready && (
+            <BaselineHint baseline={data.hrvBaseline} label="HRV-Vergleich" style={s.baselineHint} />
           )}
 
-          {/* PERFORMANCE SCORE */}
-          <View style={cardBase}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 20 }}>
-              <Ring value={score} size={100} stroke={7} color={sc} track={isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'}>
-                <View style={{ alignItems: 'center' }}>
-                  <Text style={{ fontSize: 26, fontWeight: '800', color: textPrimary, letterSpacing: -1 }}>{score || '—'}</Text>
-                  <Text style={{ fontSize: 8, color: textDim, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase' }}>Score</Text>
+          {/* Morgen-Check */}
+          {data.morningPending && (
+            <Card onPress={() => setMorningOpen(true)} style={s.block}>
+              <View style={s.rowInner}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.rowLabel}>Morgen-Check offen</Text>
+                  <Text style={s.rowValue}>HRV, Stimmung und Tags — unter 20 Sekunden.</Text>
                 </View>
-              </Ring>
-              <View style={{ flex: 1 }}>
-                <SectionLabel label="Performance Score" light={isDark} />
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: sc }} />
-                  <Text style={{ fontSize: 15, fontWeight: '700', color: sc }}>{scoreLabel(score)}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <StatPill label="Schlaf" value={sleepScore ? `${sleepScore}` : '—'} color={sleepScore >= 70 ? '#4ADE80' : sleepScore >= 50 ? '#FBBF24' : textMuted} light={isDark} />
-                  <PillDivider light={isDark} />
-                  <StatPill label="Energie" value={battLevel ? `${battLevel}%` : '—'} color={battColor} light={isDark} />
-                </View>
+                <Chevron color={theme.textTertiary} />
               </View>
-            </View>
-          </View>
+            </Card>
+          )}
 
-          {/* SCHLAF */}
-          <View style={cardBase}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <View style={{ flex: 1 }}>
-                <SectionLabel label="Schlaf letzte Nacht" light={isDark} />
-                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginBottom: 6 }}>
-                  <Text style={{ fontSize: 40, fontWeight: '800', color: textPrimary, letterSpacing: -1.5, lineHeight: 42 }}>
-                    {sleepHours > 0 ? sleepHours.toFixed(1) : '—'}
-                  </Text>
-                  {sleepHours > 0 && <Text style={{ fontSize: 16, color: textMuted, fontWeight: '600' }}>h</Text>}
-                </View>
-                <View style={{ flexDirection: 'row', gap: 16, marginTop: 6 }}>
-                  <View>
-                    <Text style={{ fontSize: 10, color: textDim, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 }}>Schlafen</Text>
-                    <Text style={{ fontSize: 14, fontWeight: '700', color: textMuted, marginTop: 2 }}>{bedDisplay}</Text>
-                  </View>
-                  <View>
-                    <Text style={{ fontSize: 10, color: textDim, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 }}>Aufwachen</Text>
-                    <Text style={{ fontSize: 14, fontWeight: '700', color: textMuted, marginTop: 2 }}>{wakeDisplay}</Text>
-                  </View>
-                  {sleep?.deepPct && (
-                    <View>
-                      <Text style={{ fontSize: 10, color: textDim, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 }}>Tief</Text>
-                      <Text style={{ fontSize: 14, fontWeight: '700', color: textMuted, marginTop: 2 }}>{sleep.deepPct}%</Text>
-                    </View>
-                  )}
-                </View>
-              </View>
-              <Ring value={sleepScore} size={72} stroke={6} color="#818CF8" track={isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'}>
-                <Text style={{ fontSize: 16, fontWeight: '800', color: textPrimary }}>{sleepScore || '—'}</Text>
-              </Ring>
-            </View>
-            {sleepHours > 0 && (
-              <View style={{ marginTop: 16 }}>
-                <GradientBar pct={(sleepHours / 9) * 100} color="#818CF8" trackColor={isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'} height={4} />
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
-                  <Text style={{ fontSize: 9, color: textDim }}>0h</Text>
-                  <Text style={{ fontSize: 9, color: textDim }}>Ziel: 8h</Text>
-                  <Text style={{ fontSize: 9, color: textDim }}>9h</Text>
-                </View>
-              </View>
-            )}
-            <TouchableOpacity onPress={() => router.push('/sleep-details' as any)} style={[s.cardBtn, { borderColor: cardBorder }]} activeOpacity={0.7}>
-              <Text style={{ fontSize: 12, fontWeight: '700', color: '#818CF8' }}>Schlaf-Details</Text>
-              <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
-                <Path d="M9 18l6-6-6-6" stroke="#818CF8" strokeWidth={2} strokeLinecap="round" />
-              </Svg>
-            </TouchableOpacity>
-          </View>
+          {/* Nichts vorhanden: ein Weg nach vorn statt dreier leerer Ringe */}
+          {nothingYet && (
+            <EmptyState
+              title="Noch keine Werte"
+              description="Stride liest Schlaf und Ruhepuls aus Apple Health. HRV und Stimmung kommen aus dem Morgen-Check. Beides zusammen ergibt deine Ringe."
+              actionLabel="Schlaf eintragen"
+              onAction={() => router.push('/sleep' as any)}
+              hint="Ab fünf Tagen entsteht deine Baseline — erst dann sind Vergleiche belastbar."
+              style={s.block}
+            />
+          )}
 
-          {/* ENERGIE */}
-          <View style={cardBase}>
-            <SectionLabel label="Energie & Body Battery" light={isDark} />
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 20 }}>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginBottom: 10 }}>
-                  <Text style={{ fontSize: 40, fontWeight: '800', color: battColor, letterSpacing: -1.5, lineHeight: 42 }}>{battLevel || '—'}</Text>
-                  {battLevel > 0 && <Text style={{ fontSize: 16, color: textMuted, fontWeight: '600' }}>%</Text>}
-                </View>
-                <Text style={{ fontSize: 13, color: textMuted, fontWeight: '500', marginBottom: 14 }}>
-                  {battLevel >= 65 ? 'Hoch — bereit für intensives Training' :
-                   battLevel >= 35 ? 'Moderat — leichte bis mittlere Belastung' :
-                   battLevel > 0  ? 'Niedrig — Erholung empfohlen' :
-                   'Noch kein Eintrag heute'}
-                </Text>
-                <GradientBar pct={battLevel} color={battColor} trackColor={isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'} height={8} />
-              </View>
-              <View style={{ alignItems: 'center', gap: 4 }}>
-                <View style={{ width: 14, height: 4, backgroundColor: isDark ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.15)', borderRadius: 2 }} />
-                <View style={{ width: 36, height: 62, borderRadius: 6, borderWidth: 2, borderColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.15)', overflow: 'hidden', justifyContent: 'flex-end' }}>
-                  <View style={{ height: `${Math.max(battLevel, 4)}%` as any, backgroundColor: battColor, borderRadius: 2 }} />
-                </View>
-                <Text style={{ fontSize: 10, color: battColor, fontWeight: '700' }}>{battLevel || 0}%</Text>
-              </View>
-            </View>
-            <TouchableOpacity onPress={() => router.push('/battery' as any)} style={[s.cardBtn, { borderColor: cardBorder }]} activeOpacity={0.7}>
-              <Text style={{ fontSize: 12, fontWeight: '700', color: battColor !== textDim ? battColor : colors.accent }}>Energie eintragen</Text>
-              <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
-                <Path d="M9 18l6-6-6-6" stroke={battColor !== textDim ? battColor : colors.accent} strokeWidth={2} strokeLinecap="round" />
-              </Svg>
-            </TouchableOpacity>
-          </View>
+          {/* Tagesempfehlung */}
+          {!nothingYet && data.advice && <AdviceCard advice={data.advice} style={s.block} />}
 
-          {/* ERNÄHRUNG */}
-          <View style={cardBase}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <View style={{ flex: 1 }}>
-                <SectionLabel label="Ernährung heute" light={isDark} />
-                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginBottom: 6 }}>
-                  <Text style={{ fontSize: 36, fontWeight: '800', color: textPrimary, letterSpacing: -1, lineHeight: 38 }}>{kcalEaten || '—'}</Text>
-                  {kcalEaten > 0 && <Text style={{ fontSize: 14, color: textMuted, fontWeight: '600' }}>kcal</Text>}
-                </View>
-                <Text style={{ fontSize: 13, color: textMuted, marginBottom: 14 }}>
-                  {kcalGoal > 0 ? `Ziel: ${kcalGoal} kcal · ${kcalPct}% erreicht` : 'Kein Ziel gesetzt'}
-                </Text>
-              </View>
-              <Ring value={kcalPct} size={72} stroke={6} color={colors.accent} track={isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'}>
-                <Text style={{ fontSize: 13, fontWeight: '800', color: textPrimary }}>{kcalPct}%</Text>
-              </Ring>
-            </View>
-            <View style={{ flexDirection: 'row', backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)', borderRadius: 14, padding: 14, marginBottom: 14 }}>
-              <StatPill label="Protein" value={nutrition?.protein ? `${nutrition.protein}g` : '—'} color="#4ADE80" light={isDark} />
-              <PillDivider light={isDark} />
-              <StatPill label="Kohlenhydrate" value={nutrition?.carbs ? `${nutrition.carbs}g` : '—'} color="#60A5FA" light={isDark} />
-              <PillDivider light={isDark} />
-              <StatPill label="Fett" value={nutrition?.fat ? `${nutrition.fat}g` : '—'} color="#FBBF24" light={isDark} />
-            </View>
-            <TouchableOpacity onPress={() => router.push('/nutrition' as any)} style={[s.cardBtn, { borderColor: cardBorder }]} activeOpacity={0.7}>
-              <Text style={{ fontSize: 12, fontWeight: '700', color: colors.accent }}>Mahlzeit eintragen</Text>
-              <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
-                <Path d="M9 18l6-6-6-6" stroke={colors.accent} strokeWidth={2} strokeLinecap="round" />
-              </Svg>
-            </TouchableOpacity>
-          </View>
-
-          {/* TRAININGSBEREITSCHAFT */}
-          <View style={cardBase}>
-            <SectionLabel label="Trainingsbereitschaft" light={isDark} />
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 28, fontWeight: '800', color: readiness?.color ?? textPrimary, letterSpacing: -0.5 }}>
-                  {readiness?.score ?? '—'}
-                </Text>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: readiness?.color ?? textMuted, marginTop: 4 }}>{readiness?.label ?? ''}</Text>
-                <Text style={{ fontSize: 12, color: textMuted, marginTop: 2 }}>{readiness?.recommendation ?? ''}</Text>
-              </View>
-              <Ring value={readiness?.score ?? 0} size={72} stroke={6} color={readiness?.color ?? '#4ADE80'} track={isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'}>
-                <Text style={{ fontSize: 13, fontWeight: '800', color: textPrimary }}>{readiness?.score ?? 0}</Text>
-              </Ring>
-            </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
-              {MUSCLES.map(m => {
-                const pct = muscles[m]?.level ?? 100;
-                const col = pct >= 80 ? '#4ADE80' : pct >= 50 ? '#FBBF24' : '#F87171';
-                return (
-                  <View key={m} style={{ flexDirection: 'row', alignItems: 'center', gap: 4,
-                    backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)',
-                    borderRadius: 20, paddingHorizontal: 10, paddingVertical: 5 }}>
-                    <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: col }} />
-                    <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>{translateMuscle(m)}</Text>
-                  </View>
-                );
-              })}
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <TouchableOpacity onPress={() => router.push('/training' as any)} activeOpacity={0.85}
-                style={{ flex: 1.4, backgroundColor: colors.accent, borderRadius: 14, padding: 13, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ fontSize: 13, fontWeight: '800', color: '#fff' }}>Training starten</Text>
+          {/* Kompakte Zeilen */}
+          <Card padding="none" style={s.block}>
+            {rows.map((row, i) => (
+              <TouchableOpacity
+                key={row.key}
+                onPress={() => router.push(row.route as any)}
+                activeOpacity={0.7}
+                style={[s.row, i < rows.length - 1 && s.rowDivider]}
+              >
+                <Text style={s.rowLabel}>{row.label}</Text>
+                <Text style={s.rowValue}>{row.value}</Text>
+                <Chevron color={theme.textTertiary} />
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => router.push('/body' as any)} activeOpacity={0.85}
-                style={{ flex: 1, backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)', borderRadius: 14, padding: 13, alignItems: 'center', borderWidth: 1, borderColor: cardBorder }}>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: textMuted }}>Erholung</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+            ))}
+          </Card>
 
         </Animated.View>
       </ScrollView>
 
-      {/* SEITENMENÜ */}
+      {/* Seitenmenü */}
       {menuOpen && (
         <Animated.View style={[StyleSheet.absoluteFill, { opacity: menuFade }]}>
           <TouchableOpacity style={StyleSheet.absoluteFill} onPress={closeMenu} activeOpacity={1}>
             <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' }} />
           </TouchableOpacity>
           <Animated.View style={[s.menuPanel, { backgroundColor: colors.card, transform: [{ translateX: menuX }] }]}>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
-              <View style={{ paddingHorizontal: 24, paddingTop: 60, paddingBottom: 24, borderBottomWidth: 1, borderBottomColor: cardBorder }}>
-                <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: colors.accent + '25', alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
-                  <Text style={{ fontSize: 22, fontWeight: '700', color: colors.accent }}>{initial}</Text>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: space.xxl }}>
+              <View style={s.menuHead}>
+                <View style={s.avatar}>
+                  <Text style={s.avatarText}>{initial}</Text>
                 </View>
-                <Text style={{ fontSize: 18, fontWeight: '800', color: textPrimary }}>{profile?.name ?? 'Athlet'}</Text>
-                <Text style={{ fontSize: 13, color: textMuted, marginTop: 3 }}>{profile?.sport ?? 'Performance Athlete'}</Text>
+                <Text style={s.menuName}>{profile?.name ?? 'Athlet'}</Text>
+                <Text style={s.menuSub}>{profile?.sport ?? 'Performance Athlete'}</Text>
               </View>
               {menuItems.map(item => (
-                <TouchableOpacity key={item.label} onPress={item.onPress} activeOpacity={0.7}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 24, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: cardBorder }}>
-                  <Text style={{ fontSize: 20 }}>{item.icon}</Text>
-                  <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: textPrimary }}>{item.label}</Text>
-                  <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
-                    <Path d="M9 18l6-6-6-6" stroke={textDim} strokeWidth={2} strokeLinecap="round" />
-                  </Svg>
+                <TouchableOpacity key={item.label} onPress={item.onPress} activeOpacity={0.7} style={s.menuItem}>
+                  <Text style={s.menuItemText}>{item.label}</Text>
+                  <Chevron color={theme.textTertiary} />
                 </TouchableOpacity>
               ))}
-              <Text style={{ fontSize: 11, color: textDim, textAlign: 'center', marginTop: 32 }}>Stride · v1.0</Text>
+              <Text style={s.version}>Stride · v1.0</Text>
             </ScrollView>
           </Animated.View>
         </Animated.View>
       )}
 
-      {/* ERSCHEINUNGSBILD */}
+      {/* Erscheinungsbild */}
       <Modal visible={themePicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setThemePicker(false)}>
-        <View style={{ flex: 1, backgroundColor: colors.bg, padding: 24 }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, marginTop: 8 }}>
-            <Text style={{ fontSize: 22, fontWeight: '700', color: textPrimary }}>Erscheinungsbild</Text>
+        <View style={{ flex: 1, backgroundColor: colors.bg, padding: space.xl }}>
+          <View style={s.modalHead}>
+            <Text style={s.modalTitle}>Erscheinungsbild</Text>
             <TouchableOpacity onPress={() => setThemePicker(false)}>
-              <Text style={{ color: colors.accent, fontSize: 16, fontWeight: '600' }}>Fertig</Text>
+              <Text style={s.modalDone}>Fertig</Text>
             </TouchableOpacity>
           </View>
           {THEME_MODES.map(m => (
-            <TouchableOpacity key={m.mode} onPress={() => setMode(m.mode)} activeOpacity={0.7}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 16, marginBottom: 8,
-                backgroundColor: colors.card, borderWidth: mode === m.mode ? 2 : 1,
-                borderColor: mode === m.mode ? colors.accent : cardBorder }}>
+            <TouchableOpacity
+              key={m.mode}
+              onPress={() => setMode(m.mode)}
+              activeOpacity={0.7}
+              style={[s.modeRow, mode === m.mode && { borderColor: colors.accent, borderWidth: 2 }]}
+            >
               <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 16, fontWeight: '600', color: textPrimary }}>{m.label}</Text>
-                <Text style={{ fontSize: 13, color: textMuted, marginTop: 2 }}>{m.description}</Text>
+                <Text style={s.modeLabel}>{m.label}</Text>
+                <Text style={s.modeDesc}>{m.description}</Text>
               </View>
-              {mode === m.mode && (
-                <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>✓</Text>
-                </View>
-              )}
+              {mode === m.mode && <Text style={[s.modeCheck, { color: colors.accent }]}>✓</Text>}
             </TouchableOpacity>
           ))}
         </View>
       </Modal>
+
+      <ScoreSheet
+        visible={sheet === 'sleep'}
+        onClose={() => setSheet(null)}
+        title="Schlaf"
+        breakdown={data.sleepBreakdown}
+      />
+      <ScoreSheet
+        visible={sheet === 'recovery'}
+        onClose={() => setSheet(null)}
+        title="Erholung"
+        breakdown={data.recoveryBreakdownResult}
+        note={hrvComparison}
+      />
 
       <MorningSheet
         visible={morningOpen}
@@ -538,11 +517,68 @@ export default function HomeScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  header:    { paddingTop: 60, paddingHorizontal: 20, paddingBottom: 20, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  card:      { borderRadius: 20, padding: 20 },
-  cardBtn:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, marginTop: 4 },
-  iconBtn:   { width: 40, height: 40, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  menuLine:  { width: 16, height: 1.5, borderRadius: 1 },
-  menuPanel: { position: 'absolute', top: 0, right: 0, bottom: 0, width: '78%', borderLeftWidth: 1, borderLeftColor: 'rgba(0,0,0,0.06)' },
+function Chevron({ color }: { color: string }) {
+  return (
+    <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
+      <Path d="M9 18l6-6-6-6" stroke={color} strokeWidth={2} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+const styles = (theme: ReturnType<typeof getFullPalette>) => StyleSheet.create({
+  scroll: { paddingHorizontal: space.lg, paddingBottom: space.xxl * 4 },
+
+  header: { flexDirection: 'row', alignItems: 'flex-start', paddingTop: space.xxl * 2, marginBottom: space.xxl },
+  caption: { ...type.caption, color: theme.textSecondary, marginBottom: space.xs },
+  greeting: { ...type.title, color: theme.textPrimary },
+  menuBtn: {
+    width: 40, height: 40, borderRadius: radius.card, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: theme.card,
+  },
+  menuLine: { width: 15, height: 1.5, borderRadius: 1, backgroundColor: theme.textPrimary },
+
+  ringRow: { flexDirection: 'row', gap: space.md, marginBottom: space.xl },
+
+  summary: { ...type.body, color: theme.textPrimary, marginBottom: space.sm },
+  subline: { ...type.label, color: theme.textSecondary, marginBottom: space.sm },
+  baselineHint: { marginBottom: space.sm },
+
+  block: { marginTop: space.lg },
+  rowInner: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.lg },
+  rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.borderLight },
+  rowLabel: { ...type.body, fontWeight: '600', color: theme.textPrimary, flex: 1 },
+  rowValue: { ...type.label, color: theme.textSecondary },
+
+  menuPanel: { position: 'absolute', top: 0, right: 0, bottom: 0, width: '78%' },
+  menuHead: {
+    paddingHorizontal: space.xl, paddingTop: space.xxl * 2, paddingBottom: space.xl,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.borderLight,
+  },
+  avatar: {
+    width: 48, height: 48, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: theme.cardSecondary, marginBottom: space.md,
+  },
+  avatarText: { ...type.heading, color: theme.textPrimary },
+  menuName: { ...type.heading, color: theme.textPrimary },
+  menuSub: { ...type.label, color: theme.textSecondary, marginTop: space.xs },
+  menuItem: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: space.xl, paddingVertical: space.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.borderLight,
+  },
+  menuItemText: { ...type.body, color: theme.textPrimary, flex: 1 },
+  version: { ...type.caption, color: theme.textTertiary, textAlign: 'center', marginTop: space.xxl },
+
+  modalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: space.xl, marginTop: space.sm },
+  modalTitle: { ...type.title, color: theme.textPrimary },
+  modalDone: { ...type.body, fontWeight: '600', color: theme.blue },
+  modeRow: {
+    flexDirection: 'row', alignItems: 'center', gap: space.md,
+    padding: space.lg, borderRadius: radius.card, marginBottom: space.sm,
+    backgroundColor: theme.card, borderWidth: 1, borderColor: theme.borderLight,
+  },
+  modeLabel: { ...type.body, fontWeight: '600', color: theme.textPrimary },
+  modeDesc: { ...type.label, color: theme.textSecondary, marginTop: 2 },
+  modeCheck: { ...type.body, fontWeight: '700' },
 });
