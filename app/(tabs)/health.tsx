@@ -243,7 +243,7 @@ const InputModal: React.FC<{
                   style={{ flex:1, paddingVertical:9, borderRadius:12, alignItems:'center',
                     backgroundColor: tab===tabKey ? colors.accent : 'transparent' }}>
                   <Text style={{ fontSize:12, fontWeight:'700', color: tab===tabKey ? '#fff' : textMuted }}>
-                    {tabKey==='hrv' ? '❤️ HRV' : tabKey==='sleep' ? (lang === 'en' ? '🌙 Sleep' : '🌙 Schlaf') : (lang === 'en' ? '⚖️ Body' : '⚖️ Körper')}
+                    {tabKey==='hrv' ? '❤️ Puls' : tabKey==='sleep' ? '🌙 Schlaf' : '⚖️ Körper'}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -255,13 +255,9 @@ const InputModal: React.FC<{
                 <View style={{ gap:16 }}>
                   <View style={{ backgroundColor:cardAlt, borderRadius:14, padding:14, borderLeftWidth:3, borderLeftColor:'#818CF8' }}>
                     <Text style={{ color:textMuted, fontSize:12, lineHeight:18 }}>
-                      {lang === 'en' ? '💡 Measure in the morning: right after waking up, while lying down. Read value from Garmin Connect.' : '💡 Morgens messen: direkt nach dem Aufwachen, liegend. Wert aus Garmin Connect ablesen.'}
+                      HRV trägst du im Morgen-Check ein — dort gibt es genau ein Feld dafür,
+                      inklusive Übernahme aus Apple Health.
                     </Text>
-                  </View>
-                  <View>
-                    <Text style={labelStyle}>HRV (RMSSD, ms)</Text>
-                    <TextInput style={inputStyle} value={local.hrv?.toString()??''} onChangeText={v=>set('hrv',v?Number(v):null)} placeholder="z. B. 58" placeholderTextColor={textDim} keyboardType="numeric" />
-                    {local.hrv!==null && <Text style={{ color:hrvZone(local.hrv, lang).color, fontSize:13, marginTop:6, fontWeight:'600' }}>{hrvZone(local.hrv, lang).label} · {local.hrv} ms</Text>}
                   </View>
                   <View>
                     <Text style={labelStyle}>{lang === 'en' ? 'Resting Pulse (bpm)' : 'Ruhepuls (bpm)'}</Text>
@@ -488,7 +484,7 @@ export default function HealthScreen() {
             {todayData && (
               <View style={{ flexDirection:'row', marginTop:18, paddingTop:16, borderTopWidth:1, borderTopColor:border }}>
                 {[
-                  { label:'HRV ms', value:todayData.hrv??'—', color:todayData.hrv?hrvZone(todayData.hrv).color:textDim },
+                  { label:'HRV ms', value:todayData.hrv??'—', color:todayData.hrv?hrvZone(todayData.hrv, lang).color:textDim },
                   { label:lang === 'en' ? 'Resting HR' : 'Ruhepuls', value:todayData.restingHR?`${todayData.restingHR}`:'—', color:todayData.restingHR?hrZone(todayData.restingHR, lang).color:textDim },
                   { label:lang === 'en' ? 'Sleep' : 'Schlaf', value:todayData.sleepHours>0?`${todayData.sleepHours}h`:'—', color:'#818CF8' },
                 ].map((s,i) => (
@@ -735,8 +731,8 @@ export default function HealthScreen() {
                   borderBottomWidth:i<arr.length-1?1:0, borderBottomColor:border }}>
                   <Text style={{ color:textMuted, fontSize:12, width:50 }}>{d.date.slice(5)}</Text>
                   <View style={{ flex:1, flexDirection:'row', gap:10, flexWrap:'wrap' }}>
-                    {d.hrv!==null && <Text style={{ fontSize:12, color:hrvZone(d.hrv).color, fontWeight:'600' }}>HRV {d.hrv}</Text>}
-                    {d.restingHR!==null && <Text style={{ fontSize:12, color:hrZone(d.restingHR).color, fontWeight:'600' }}>{d.restingHR} bpm</Text>}
+                    {d.hrv!==null && <Text style={{ fontSize:12, color:hrvZone(d.hrv, lang).color, fontWeight:'600' }}>HRV {d.hrv}</Text>}
+                    {d.restingHR!==null && <Text style={{ fontSize:12, color:hrZone(d.restingHR, lang).color, fontWeight:'600' }}>{d.restingHR} bpm</Text>}
                     {d.sleepHours>0 && <Text style={{ fontSize:12, color:'#818CF8', fontWeight:'600' }}>{d.sleepHours}h</Text>}
                     {d.bodyweight && <Text style={{ fontSize:12, color:textMuted, fontWeight:'600' }}>{d.bodyweight} kg</Text>}
                   </View>

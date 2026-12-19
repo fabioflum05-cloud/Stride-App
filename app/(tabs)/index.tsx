@@ -12,9 +12,11 @@ import {
 } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { GradientBar } from '../../components/GradientBar';
+import { MorningSheet } from '../../components/MorningSheet';
 import { translateMuscle } from '../../constants/LanguageContext';
 import { getFullPalette, THEME_MODES, useAppTheme } from '../../constants/ThemeContext';
 import { getTrainingReadiness, recalcBodyBattery, TrainingReadiness } from '../../utils/applehealth';
+import { hasMorningEntry } from '../../utils/morningStore';
 import { getEffectiveNutritionGoal } from '../../utils/nutritionGoal';
 import { syncWidgetData } from '../../utils/widgetData';
 
@@ -65,13 +67,6 @@ function scoreColor(s: number, accent: string): string {
   return 'rgba(128,128,128,0.3)';
 }
 
-const JOURNAL_PROMPTS = [
-  'Wie war das heutige Training? Was hat gut geklappt?',
-  'Was nimmst du aus dem heutigen Tag mit?',
-  'Wie fühlst du dich mental und körperlich?',
-  'Was willst du morgen besser machen?',
-  'Beschreibe deine Energie und Motivation heute.',
-];
 
 function Ring({ value, size, stroke, color, track, children }: {
   value: number; size: number; stroke: number; color: string; track: string; children?: React.ReactNode;
@@ -114,91 +109,6 @@ function PillDivider({ light }: { light?: boolean }) {
   return <View style={{ width: 1, height: 28, backgroundColor: light ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)' }} />;
 }
 
-interface JournalEntry { date: string; text: string; mood: number; saved: string; }
-const MOODS = ['😞', '😕', '😐', '🙂', '😄'];
-const MOOD_COLORS = ['#F87171', '#FB923C', '#FBBF24', '#4ADE80', '#34D399'];
-const MOOD_LABELS = ['Schlecht', 'Mäßig', 'Okay', 'Gut', 'Super'];
-
-function JournalModal({ visible, entry, accent, isDark, onSave, onClose }: {
-  visible: boolean; entry: JournalEntry | null; accent: string; isDark: boolean;
-  onSave: (e: JournalEntry) => void; onClose: () => void;
-}) {
-  const [text, setText] = useState('');
-  const [mood, setMood] = useState(3);
-  const prompt = useRef(JOURNAL_PROMPTS[Math.floor(Math.random() * JOURNAL_PROMPTS.length)]).current;
-
-  const bg = isDark ? '#1C1917' : '#FFFFFF';
-  const cardAlt = isDark ? '#242120' : '#F5F0EC';
-  const border = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
-  const txtCol = isDark ? '#F5F0EE' : '#1A1209';
-  const mutCol = isDark ? 'rgba(245,240,238,0.45)' : 'rgba(26,18,9,0.45)';
-  const dimCol = isDark ? 'rgba(245,240,238,0.22)' : 'rgba(26,18,9,0.22)';
-
-  useEffect(() => {
-    if (visible) { setText(entry?.text ?? ''); setMood(entry?.mood ?? 3); }
-  }, [visible, entry]);
-
-  function save() {
-    if (!text.trim() && mood === 3) { onClose(); return; }
-    onSave({ date: todayKey(), text: text.trim(), mood, saved: new Date().toISOString() });
-    onClose();
-  }
-
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <TouchableOpacity style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' }} activeOpacity={1} onPress={() => Keyboard.dismiss()} />
-        <View style={{ backgroundColor: bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 8 }}>
-          <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: isDark ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.15)', alignSelf: 'center', marginBottom: 20 }} />
-          <View style={{ paddingHorizontal: 24, paddingBottom: 8 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <Text style={{ fontSize: 22, fontWeight: '800', color: txtCol, letterSpacing: -0.5 }}>Tagesnotiz</Text>
-              <TouchableOpacity onPress={onClose} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: cardAlt }}>
-                <Text style={{ color: mutCol, fontSize: 13, fontWeight: '600' }}>Schließen</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={{ fontSize: 12, color: dimCol, marginBottom: 20 }}>
-              {new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}
-            </Text>
-            <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: dimCol, marginBottom: 10 }}>
-              Wie war dein Tag?
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 20 }}>
-              {MOODS.map((emoji, i) => (
-                <TouchableOpacity key={i} onPress={() => setMood(i + 1)}
-                  style={{ flex: 1, paddingVertical: 12, borderRadius: 16, alignItems: 'center',
-                    backgroundColor: mood === i + 1 ? MOOD_COLORS[i] + '25' : cardAlt,
-                    borderWidth: 1.5, borderColor: mood === i + 1 ? MOOD_COLORS[i] : border }}>
-                  <Text style={{ fontSize: 24 }}>{emoji}</Text>
-                  <Text style={{ fontSize: 9, fontWeight: '700', marginTop: 4,
-                    color: mood === i + 1 ? MOOD_COLORS[i] : dimCol }}>{MOOD_LABELS[i]}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: dimCol, marginBottom: 10 }}>
-              Notiz
-            </Text>
-            <TextInput
-              style={{ backgroundColor: cardAlt, borderRadius: 16, padding: 16, color: txtCol,
-                fontSize: 15, lineHeight: 24, minHeight: 120, textAlignVertical: 'top',
-                borderWidth: 1, borderColor: border }}
-              multiline value={text} onChangeText={setText}
-              placeholder={prompt} placeholderTextColor={dimCol} autoFocus={false}
-            />
-            <TouchableOpacity onPress={save}
-              style={{ backgroundColor: accent, borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 16, marginBottom: 8 }}>
-              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 16 }}>
-                {text.trim() ? 'Speichern' : 'Fertig'}
-              </Text>
-            </TouchableOpacity>
-            <View style={{ height: 16 }} />
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
-
 export default function HomeScreen() {
   const { colors, mode, setMode } = useAppTheme();
   const [checkin,   setCheckin]   = useState<any>(null);
@@ -207,11 +117,12 @@ export default function HomeScreen() {
   const [profile,   setProfile]   = useState<any>(null);
   const [nutrition, setNutrition] = useState<any>(null);
   const [muscles,   setMuscles]   = useState<any>({});
-  const [journal,   setJournal]   = useState<JournalEntry | null>(null);
   const [menuOpen,  setMenuOpen]  = useState(false);
   const [themePicker,  setThemePicker]  = useState(false);
-  const [journalOpen,  setJournalOpen]  = useState(false);
   const [readiness,    setReadiness]    = useState<TrainingReadiness | null>(null);
+  /** Schlaf von heute ist da, der Morgen-Check aber noch nicht gespeichert. */
+  const [morningPending, setMorningPending] = useState(false);
+  const [morningOpen,    setMorningOpen]    = useState(false);
 
   const fade     = useRef(new Animated.Value(0)).current;
   const menuX    = useRef(new Animated.Value(W)).current;
@@ -228,16 +139,18 @@ export default function HomeScreen() {
       const today = todayKey();
       await recalcBodyBattery();
 
-      const [rc, rs, rb, rp, rn, effectiveGoal, rj, rm] = await Promise.all([
+      const [rc, rs, rb, rp, rn, effectiveGoal, morningDone, rm] = await Promise.all([
         AsyncStorage.getItem('lastCheckin'),
         AsyncStorage.getItem('lastSleep'),
         AsyncStorage.getItem('batteryData'),
         AsyncStorage.getItem('profile'),
         AsyncStorage.getItem(`nutrition_${today}`),
         getEffectiveNutritionGoal(),
-        AsyncStorage.getItem(`journal_${today}`),
+        hasMorningEntry(),
         AsyncStorage.getItem('muscleRecovery'),
       ]);
+      // lastCheckin wird nicht mehr geschrieben (checkin.tsx ist entfallen), aber weiterhin
+      // gelesen: calcScore() renormalisiert ohne Check-in-Werte, Altbestand bleibt also gültig.
       if (rc) { const c = JSON.parse(rc); if (isToday(c.date ?? '')) setCheckin(c); }
       if (rs) { const s = JSON.parse(rs); if (isToday(s.date ?? '')) setSleep(s); }
       if (rb) { const b = JSON.parse(rb); if (isToday(b.date ?? '')) setBattery(b); }
@@ -257,20 +170,11 @@ export default function HomeScreen() {
         carbs: Math.round(nutriTotals.carbs),
         fat: Math.round(nutriTotals.fat),
       });
-      if (rj) setJournal(JSON.parse(rj));
       if (rm) setMuscles(JSON.parse(rm));
+      setMorningPending(!morningDone && isToday(rs ? JSON.parse(rs)?.date : undefined));
       setReadiness(await getTrainingReadiness());
       syncWidgetData().catch(() => {});
     } catch {}
-  }
-
-  async function saveJournal(entry: JournalEntry) {
-    setJournal(entry);
-    await AsyncStorage.setItem(`journal_${entry.date}`, JSON.stringify(entry));
-    const raw = await AsyncStorage.getItem('journal_history');
-    const hist = raw ? JSON.parse(raw) : [];
-    const updated = [entry, ...hist.filter((e: JournalEntry) => e.date !== entry.date)].slice(0, 365);
-    await AsyncStorage.setItem('journal_history', JSON.stringify(updated));
   }
 
   function openMenu() {
@@ -308,8 +212,6 @@ export default function HomeScreen() {
   const kcalEaten   = nutrition?.eaten ?? 0;
   const kcalPct     = kcalGoal > 0 ? Math.min(100, Math.round((kcalEaten / kcalGoal) * 100)) : 0;
   const MUSCLES     = ['Brust','Rücken','Schultern','Bizeps','Trizeps','Quadrizeps','Hamstrings','Gluteus','Waden','Core','Abduktoren'];
-  const journalMoodColor = journal ? MOOD_COLORS[journal.mood - 1] : colors.accent;
-  const journalMoodEmoji = journal ? MOODS[journal.mood - 1] : null;
 
   function getGreeting() {
     const h = new Date().getHours();
@@ -365,6 +267,25 @@ export default function HomeScreen() {
               </View>
             </TouchableOpacity>
           </View>
+
+          {/* MORGEN-CHECK OFFEN */}
+          {morningPending && (
+            <TouchableOpacity
+              onPress={() => setMorningOpen(true)}
+              style={[s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 12, ...theme.shadow }]}
+              activeOpacity={0.7}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 15, fontWeight: '600', color: textPrimary }}>Morgen-Check offen</Text>
+                  <Text style={{ fontSize: 13, color: textMuted, marginTop: 2 }}>HRV, Stimmung und Tags — unter 20 Sekunden.</Text>
+                </View>
+                <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+                  <Path d="M9 18l6-6-6-6" stroke={textMuted} strokeWidth={2} strokeLinecap="round" />
+                </Svg>
+              </View>
+            </TouchableOpacity>
+          )}
 
           {/* PERFORMANCE SCORE */}
           <View style={cardBase}>
@@ -546,78 +467,6 @@ export default function HomeScreen() {
             </View>
           </View>
 
-          {/* TAGESNOTIZ */}
-          <TouchableOpacity onPress={() => setJournalOpen(true)}
-            style={[s.card, { marginHorizontal: 16, marginBottom: 12,
-              backgroundColor: journal ? colors.card : 'transparent',
-              ...(journal ? theme.shadow : {
-                borderWidth: 1.5,
-                borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
-                borderStyle: 'dashed' as const,
-              }) }]}
-            activeOpacity={0.8}>
-            {journal ? (
-              <View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text style={{ fontSize: 20 }}>{journalMoodEmoji}</Text>
-                    <View>
-                      <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: journalMoodColor }}>
-                        Tagesnotiz
-                      </Text>
-                      <Text style={{ fontSize: 11, color: textDim, marginTop: 1 }}>
-                        {MOOD_LABELS[journal.mood - 1]} · {formatTime(journal.saved)}
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, backgroundColor: journalMoodColor + '20' }}>
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: journalMoodColor }}>Bearbeiten</Text>
-                  </View>
-                </View>
-                {journal.text
-                  ? <Text style={{ fontSize: 14, color: textMuted, lineHeight: 21 }} numberOfLines={3}>{journal.text}</Text>
-                  : <Text style={{ fontSize: 14, color: textDim, fontStyle: 'italic' }}>Keine Notiz — nur Stimmung erfasst.</Text>
-                }
-              </View>
-            ) : (
-              <View style={{ alignItems: 'center', paddingVertical: 8 }}>
-                <Text style={{ fontSize: 28, marginBottom: 8 }}>📓</Text>
-                <Text style={{ fontSize: 15, fontWeight: '700', color: textPrimary, marginBottom: 4 }}>Tagesnotiz schreiben</Text>
-                <Text style={{ fontSize: 13, color: textDim, textAlign: 'center' }}>Wie war dein Tag? Stimmung, Training, Gedanken.</Text>
-              </View>
-            )}
-          </TouchableOpacity>
-
-          {/* HEUTE ERLEDIGEN */}
-          <View style={[s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 24, ...theme.shadow }]}>
-            <SectionLabel label="Heute erledigen" light={isDark} />
-            {[
-              { label: 'Schlaf erfassen', done: !!sleep,       route: '/sleep',   icon: '🌙', onPress: undefined as (() => void) | undefined },
-              { label: 'Daily Check-in',  done: !!checkin,     route: '/checkin', icon: '✅', onPress: undefined as (() => void) | undefined },
-              { label: 'Body Battery',    done: battLevel > 0, route: '/battery', icon: '⚡', onPress: undefined as (() => void) | undefined },
-              { label: 'Tagesnotiz',      done: !!journal,     route: null,       icon: '📓', onPress: () => setJournalOpen(true) },
-            ].map((item, i) => (
-              <TouchableOpacity key={item.label}
-                onPress={() => { if (item.done) return; if (item.onPress) item.onPress(); else if (item.route) router.push(item.route as any); }}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12,
-                  borderBottomWidth: i < 3 ? 1 : 0,
-                  borderBottomColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)' }}
-                activeOpacity={item.done ? 1 : 0.7}>
-                <Text style={{ fontSize: 18, opacity: item.done ? 0.4 : 1 }}>{item.icon}</Text>
-                <Text style={{ flex: 1, fontSize: 13, fontWeight: '600', color: item.done ? textDim : textPrimary,
-                  textDecorationLine: item.done ? 'line-through' : 'none' }}>{item.label}</Text>
-                {item.done
-                  ? <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#4ADE80', alignItems: 'center', justifyContent: 'center' }}>
-                      <Text style={{ fontSize: 10, color: '#fff', fontWeight: '700' }}>✓</Text>
-                    </View>
-                  : <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
-                      <Path d="M9 18l6-6-6-6" stroke={textDim} strokeWidth={2} strokeLinecap="round" />
-                    </Svg>
-                }
-              </TouchableOpacity>
-            ))}
-          </View>
-
         </Animated.View>
       </ScrollView>
 
@@ -680,10 +529,10 @@ export default function HomeScreen() {
         </View>
       </Modal>
 
-      {/* TAGESNOTIZ-SHEET */}
-      <JournalModal
-        visible={journalOpen} entry={journal} accent={colors.accent}
-        isDark={isDark} onSave={saveJournal} onClose={() => setJournalOpen(false)}
+      <MorningSheet
+        visible={morningOpen}
+        onClose={() => setMorningOpen(false)}
+        onSaved={() => { setMorningOpen(false); loadAll(); }}
       />
     </View>
   );

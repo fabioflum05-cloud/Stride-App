@@ -1,12 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Redirect, Slot, usePathname } from 'expo-router';
-import React, { Component, type ReactNode, useEffect, useState } from 'react';
+import React, { Component, type ReactNode, useCallback, useEffect, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { MorningSheet } from '../components/MorningSheet';
 import { OnboardingContext } from '../constants/OnboardingContext';
 import { theme } from '../constants/theme';
 import { ThemeProvider } from '../constants/ThemeContext';
 import { startHealthAutoSync, syncAllHealthData } from '../utils/applehealth';
+import { needsMorningCheck } from '../utils/morningFlow';
+import { hasMorningEntry } from '../utils/morningStore';
 import { syncWidgetData } from '../utils/widgetData';
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
@@ -36,7 +39,28 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boole
 export default function RootLayout() {
   const [ready, setReady] = useState(false);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [morningOpen, setMorningOpen] = useState(false);
   const pathname = usePathname();
+
+  /**
+   * Prüft nach einem Health-Sync, ob der Morgen-Check fällig ist: Schlafeintrag von heute
+   * vorhanden, aber morning_{heute} fehlt noch. Das Sheet darf weggewischt werden — die
+   * Startseite zeigt dann die Karte "Morgen-Check offen".
+   */
+  const checkMorning = useCallback(async () => {
+    try {
+      const [rawSleep, saved] = await Promise.all([
+        AsyncStorage.getItem('lastSleep'),
+        hasMorningEntry(),
+      ]);
+      const lastSleepDate = rawSleep ? (JSON.parse(rawSleep)?.date ?? null) : null;
+      if (needsMorningCheck({ lastSleepDate, morningSavedForToday: saved, now: new Date() })) {
+        setMorningOpen(true);
+      }
+    } catch {
+      // Kein Auslöser ist besser als ein Absturz beim Start.
+    }
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -61,6 +85,7 @@ export default function RootLayout() {
       } catch {
         // widgets are best-effort, never block the app
       }
+      await checkMorning();
     })();
 
     const sub = AppState.addEventListener('change', state => {
@@ -72,12 +97,15 @@ export default function RootLayout() {
           try {
             await syncWidgetData();
           } catch {}
+          await checkMorning();
         })();
       }
     });
 
     return () => sub.remove();
-  }, []);
+  }, [checkMorning]);
+
+  const showMorning = morningOpen && ready && !needsOnboarding;
 
   return (
     <GestureHandlerRootView style={styles.root}>
@@ -91,6 +119,11 @@ export default function RootLayout() {
             ) : (
               <Slot />
             )}
+            <MorningSheet
+              visible={showMorning}
+              onClose={() => setMorningOpen(false)}
+              onSaved={() => setMorningOpen(false)}
+            />
           </OnboardingContext.Provider>
         </ThemeProvider>
       </ErrorBoundary>

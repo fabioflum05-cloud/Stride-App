@@ -65,14 +65,16 @@ function MainTabBar({ pathname }: { pathname: string }) {
   const { colors } = useAppTheme();
   const { lang } = useLanguage();
 
+  // Zuordnung der Unterseiten zum jeweiligen Haupttab. /checkin ist entfallen (der
+  // Morgen-Check ist ein Sheet, keine Route); /battery und /weight gehören weiterhin
+  // zu Health, weil sie von dort und von der Startseite aus erreichbar sind.
   function getIndex() {
     if (pathname === '/') return 0;
     if (pathname.includes('/training') || pathname.includes('/body') ||
         pathname.includes('/prs')) return 1;
     if (pathname.includes('/nutrition')) return 2;
     if (pathname.includes('/health') || pathname.includes('/sleep') ||
-        pathname.includes('/checkin') || pathname.includes('/battery') ||
-        pathname.includes('/weight')) return 3;
+        pathname.includes('/battery') || pathname.includes('/weight')) return 3;
     return 0;
   }
 

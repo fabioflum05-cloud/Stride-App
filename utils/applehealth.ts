@@ -1249,11 +1249,28 @@ async function saveManualHRVInternal(value: number): Promise<void> {
   await recalcBodyBatteryInternal();
 }
 
-export async function saveManualHRV(value: number): Promise<void> {
-  if (healthDataSyncInProgress) return;
+/**
+ * Wartet, bis die gemeinsame Health-Sperre frei ist. Nötig für NUTZERAUSGELÖSTE Schreibzugriffe:
+ * ein Hintergrund-Sync darf übersprungen werden (er läuft gleich wieder), eine manuelle Eingabe
+ * darf NICHT stillschweigend verloren gehen. Gibt false zurück, wenn die Sperre im Zeitfenster
+ * nicht frei wird — der Aufrufer muss das dann sichtbar machen.
+ */
+async function waitForHealthLock(timeoutMs = 4000): Promise<boolean> {
+  const started = Date.now();
+  while (healthDataSyncInProgress) {
+    if (Date.now() - started > timeoutMs) return false;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return true;
+}
+
+/** Gibt zurück, ob der Wert tatsächlich gespeichert wurde. */
+export async function saveManualHRV(value: number): Promise<boolean> {
+  if (!(await waitForHealthLock())) return false;
   healthDataSyncInProgress = true;
   try {
     await saveManualHRVInternal(value);
+    return true;
   } finally {
     healthDataSyncInProgress = false;
   }
