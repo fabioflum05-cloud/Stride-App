@@ -9,10 +9,17 @@ import { Platform } from 'react-native';
 const SETTINGS_KEY = 'notificationSettings';
 const HEALTH_NOTIF_ID_KEY = 'notif_health_id';
 const TRAINING_NOTIF_ID_KEY = 'notif_training_id';
+const MORNING_NOTIF_ID_KEY = 'notif_morning_id';
+/** Merkt, dass im Morgen-Check schon einmal nach der Erinnerung gefragt wurde. */
+export const MORNING_REMINDER_ASKED_KEY = 'morningReminderAsked';
 
 export type Lang = 'de' | 'en';
 
 export interface NotificationSettings {
+  /** Erinnerung an den Morgen-Check, zur eigenen Aufwachzeit. */
+  morningReminderEnabled: boolean;
+  morningReminderHour: number;
+  morningReminderMinute: number;
   healthReminderEnabled: boolean;
   healthReminderHour: number;
   healthReminderMinute: number;
@@ -25,6 +32,9 @@ export interface NotificationSettings {
 }
 
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  morningReminderEnabled: false,
+  morningReminderHour: 7,
+  morningReminderMinute: 0,
   healthReminderEnabled: false,
   healthReminderHour: 21,
   healthReminderMinute: 0,
@@ -37,6 +47,8 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
 
 const TEXTS: Record<Lang, Record<string, string>> = {
   de: {
+    morning_title: 'Guten Morgen',
+    morning_body: 'Dein Morgen-Check dauert keine 20 Sekunden: HRV, Stimmung, Tags.',
     health_title: 'Zeit für deinen Check-in',
     health_body: 'Trage Schlaf, HRV und Stimmung ein, um deine Trainingsbereitschaft aktuell zu halten.',
     training_title: 'Trainingszeit 💪',
@@ -45,6 +57,8 @@ const TEXTS: Record<Lang, Record<string, string>> = {
     nutrition_body: 'Zeit für eine proteinreiche Mahlzeit, um die Erholung zu unterstützen.',
   },
   en: {
+    morning_title: 'Good morning',
+    morning_body: 'Your morning check takes under 20 seconds: HRV, mood, tags.',
     health_title: 'Time for your check-in',
     health_body: 'Log sleep, HRV and mood to keep your training readiness up to date.',
     training_title: 'Training time 💪',
@@ -91,6 +105,19 @@ export async function saveNotificationSettings(settings: NotificationSettings, l
 
   if (Platform.OS === 'web') return;
   const texts = TEXTS[lang] ?? TEXTS.de;
+
+  await cancelStored(MORNING_NOTIF_ID_KEY);
+  if (settings.morningReminderEnabled) {
+    const id = await Notifications.scheduleNotificationAsync({
+      content: { title: texts.morning_title, body: texts.morning_body, sound: true },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        hour: settings.morningReminderHour,
+        minute: settings.morningReminderMinute,
+      },
+    });
+    await AsyncStorage.setItem(MORNING_NOTIF_ID_KEY, id);
+  }
 
   await cancelStored(HEALTH_NOTIF_ID_KEY);
   if (settings.healthReminderEnabled) {

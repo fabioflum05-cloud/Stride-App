@@ -11,6 +11,7 @@ import {
   isHealthDataAvailable,
   type ObjectTypeIdentifier,
   queryCategorySamples,
+  queryQuantitySamples,
   queryStatisticsForQuantity,
   queryWorkoutSamples,
   requestAuthorization,
@@ -22,7 +23,9 @@ import {
   clusterSleepSessions,
   getFallAsleepTime,
   getWakeTime,
+  type QuantitySampleLike,
   resolveMainSleepSession,
+  resolvePreferredQuantitySample,
 } from './healthkitResolvers';
 
 const HEALTH_KEY = 'stride_health_history';
@@ -69,10 +72,12 @@ function isHealthKitAvailable(): boolean {
   return Platform.OS === 'ios' && isHealthDataAvailable();
 }
 
-/** Read-Typen, die die App tatsächlich automatisch synct. HRV und VO2max werden bewusst NICHT
- * mehr angefragt — beide sind reine manuelle Eingabewerte (siehe saveManualHRV() und die
- * VO2max-Eingabe in app/athlete-profile.tsx). */
+/** Read-Typen, die die App anfragt. HRV ist seit dem Morgen-Check wieder dabei, aber NUR als
+ * Vorbefüllung: fetchTodayHRV() liest einen heutigen Wert, falls Apple Health einen hat; die
+ * verbindliche Eingabe bleibt der Morgen-Check (saveManualHRV()). Ohne Apple-Health-Wert wird
+ * nichts erfunden. VO2max bleibt reine manuelle Eingabe (app/athlete-profile.tsx). */
 const HEALTHKIT_READ_TYPES: readonly ObjectTypeIdentifier[] = [
+  'HKQuantityTypeIdentifierHeartRateVariabilitySDNN',
   'HKQuantityTypeIdentifierRestingHeartRate',
   'HKQuantityTypeIdentifierHeartRate',
   'HKQuantityTypeIdentifierStepCount',
@@ -90,6 +95,38 @@ export async function initHealthKit(): Promise<boolean> {
 async function fetchLatestRestingHeartRate(): Promise<number | null> {
   const sample = await getMostRecentQuantitySample('HKQuantityTypeIdentifierRestingHeartRate', 'count/min');
   return sample ? Math.round(sample.quantity) : null;
+}
+
+/**
+ * HRV (SDNN, ms) von HEUTE aus Apple Health — nur zur Vorbefüllung des Morgen-Checks.
+ * Quellenauflösung über resolvePreferredQuantitySample() (Garmin bevorzugt); aus dem Pool
+ * wird das Sample mit der längsten Messdauer gewählt, weil eine nächtliche HRV-Summary
+ * aussagekräftiger ist als ein kurzer Spotcheck tagsüber.
+ * `null`, wenn Apple Health für heute nichts hat — dann fragt der Morgen-Check nach einer
+ * Eingabe und akzeptiert auch "Überspringen". Es wird nie ein Wert geschätzt oder kopiert.
+ */
+export async function fetchTodayHRV(): Promise<number | null> {
+  if (!isHealthKitAvailable()) return null;
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  try {
+    const samples = await queryQuantitySamples('HKQuantityTypeIdentifierHeartRateVariabilitySDNN', {
+      filter: { date: { startDate: start, endDate: new Date() } },
+      unit: 'ms',
+      limit: 0,
+      ascending: false,
+    });
+    const duration = (s: QuantitySampleLike) => s.endDate.getTime() - s.startDate.getTime();
+    const picked = resolvePreferredQuantitySample(
+      samples as unknown as readonly QuantitySampleLike[],
+      pool => pool.reduce((best, s) => (duration(s) > duration(best) ? s : best)),
+    );
+    if (!picked) return null;
+    const value = Math.round(picked.quantity);
+    return value > 0 && value <= 300 ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 interface SleepDetails {
