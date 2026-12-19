@@ -1,7 +1,11 @@
 // constants/LanguageContext.tsx
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-
+// Stride ist einsprachig deutsch. Diese Datei hält das Wörterbuch und stellt mit
+// useLanguage() weiterhin { lang, t } bereit, damit Screens unverändert bleiben.
+//
+// `Lang` behält bewusst beide Werte: noch nicht migrierte Screens enthalten
+// `lang === 'en' ? … : …`-Ternaries. Zur Laufzeit ist `lang` immer 'de', diese
+// Zweige sind also tot — aber sie bleiben typkorrekt, statt einen Refactor über
+// 500 Stellen zu erzwingen. Sie verschwinden, wenn der jeweilige Screen migriert wird.
 type Lang = 'de' | 'en';
 
 const translations = {
@@ -60,7 +64,6 @@ const translations = {
     home_todo_checkin: 'Daily Check-in',
     home_todo_battery: 'Body Battery',
     home_todo_journal: 'Tagesnotiz',
-    home_streak: 'Tage',
 
     // Side Menu
     menu_appearance: 'Erscheinungsbild',
@@ -70,20 +73,6 @@ const translations = {
     menu_history: 'Verlauf',
     menu_friends: 'Freunde',
     menu_photos: 'Fortschrittsfotos',
-    menu_language: 'Sprache',
-
-    // Home Edit Mode
-    home_customize: 'Anpassen',
-    home_edit_title: 'Home anpassen',
-    home_edit_subtitle: 'Karten ein-/ausblenden und per Ziehen neu anordnen.',
-    home_edit_done: 'Fertig',
-    home_card_performance: 'Performance Score',
-    home_card_sleep: 'Schlaf',
-    home_card_energy: 'Body Battery',
-    home_card_nutrition: 'Ernährung',
-    home_card_readiness: 'Trainingsbereitschaft',
-    home_card_journal: 'Tagesnotiz',
-    home_card_todo: 'Heute erledigen',
 
     // Training
     training_title: 'Training',
@@ -409,474 +398,36 @@ const translations = {
     widget_preview: 'Vorschau',
     widget_info: 'Lege fest, was auf jeder Widget-Größe angezeigt wird. Füge das Widget über den Home- oder Sperrbildschirm hinzu (gedrückt halten → Widget hinzufügen → Stride).',
   },
-
-  en: {
-    // General
-    save: 'Save',
-    cancel: 'Cancel',
-    delete: 'Delete',
-    close: 'Close',
-    add: 'Add',
-    edit: 'Edit',
-    done: 'Done',
-    back: 'Back',
-    loading: 'Loading...',
-    error: 'Error',
-    today: 'Today',
-    yesterday: 'Yesterday',
-    noData: 'No data',
-
-    // Home
-    home_greeting_night: 'Good Night',
-    home_greeting_morning: 'Good Morning',
-    home_greeting_day: 'Good Day',
-    home_greeting_evening: 'Good Evening',
-    home_welcome: 'Welcome back',
-    home_performance: 'Performance Score',
-    home_optimal: 'Optimal',
-    home_good: 'Good',
-    home_moderate: 'Moderate',
-    home_low: 'Low',
-    home_no_entry: 'No Entry',
-    home_sleep_last: 'Last Night\'s Sleep',
-    home_sleep_details: 'Sleep Details',
-    home_fall_asleep: 'Bedtime',
-    home_wake_up: 'Wake Up',
-    home_energy: 'Energy & Body Battery',
-    home_energy_high: '⚡ High — ready for intense training',
-    home_energy_medium: '🔶 Moderate — light to medium load',
-    home_energy_low: '🔋 Low — recovery recommended',
-    home_energy_none: 'No entry today yet',
-    home_energy_log: 'Log energy',
-    home_nutrition: 'Today\'s Nutrition',
-    home_nutrition_goal: 'Goal',
-    home_nutrition_reached: 'reached',
-    home_nutrition_log: 'Log meal',
-    home_readiness: 'Training Readiness',
-    home_muscles_ready: 'muscle groups recovered',
-    home_start_training: 'Start Training',
-    home_recovery: 'Recovery',
-    home_journal: 'Write daily note',
-    home_journal_title: 'Daily Note',
-    home_journal_placeholder: 'How was your day?',
-    home_journal_subtitle: 'How was your day? Mood, training, thoughts.',
-    home_todo: 'Today\'s Tasks',
-    home_todo_sleep: 'Log sleep',
-    home_todo_checkin: 'Daily Check-in',
-    home_todo_battery: 'Body Battery',
-    home_todo_journal: 'Daily Note',
-    home_streak: 'days',
-
-    // Side Menu
-    menu_appearance: 'Appearance',
-    menu_profile: 'My Profile',
-    menu_athlete_profile: 'Athlete Profile',
-    menu_achievements: 'Achievements',
-    menu_history: 'History',
-    menu_friends: 'Friends',
-    menu_photos: 'Progress Photos',
-    menu_language: 'Language',
-
-    // Home Edit Mode
-    home_customize: 'Customize',
-    home_edit_title: 'Customize Home',
-    home_edit_subtitle: 'Show/hide cards and drag to reorder.',
-    home_edit_done: 'Done',
-    home_card_performance: 'Performance Score',
-    home_card_sleep: 'Sleep',
-    home_card_energy: 'Body Battery',
-    home_card_nutrition: 'Nutrition',
-    home_card_readiness: 'Training Readiness',
-    home_card_journal: 'Daily Note',
-    home_card_todo: "Today's Tasks",
-
-    // Training
-    training_title: 'Training',
-    training_start: 'Start Training',
-    training_finish: 'Finish Workout',
-    training_duration: 'Duration',
-    training_exercises: 'Exercises',
-    training_sets: 'Sets',
-    training_reps: 'Reps',
-    training_weight: 'Weight',
-    training_rest: 'Rest',
-    training_pr: 'Personal Record',
-    training_score: 'Workout Score',
-    training_calories: 'Calories burned',
-    training_add_exercise: 'Add Exercise',
-    training_complete: 'Workout Complete',
-    training_streak: 'Streak',
-
-    // Training Screen Extended
-    training_swipe_start: 'swipe to start',
-    training_search_placeholder: 'Search exercise...',
-    training_no_exercise_found: 'No exercise found',
-    training_exercises_abbr: 'ex.',
-    training_pr_edit: 'Edit PR',
-    training_choose_exercise: 'Choose exercise',
-    training_pr_update: 'Update PR',
-    training_pr_save: 'Save PR',
-    training_other_exercise: 'Choose different exercise',
-    training_enter_weight_alert: 'Please enter weight',
-    training_delete_title: 'Delete workout',
-    training_delete_confirm: 'Really delete?',
-    training_delete_item: 'delete?',
-    training_units: 'Sessions',
-    training_avg_duration: 'Avg Duration',
-    training_avg_score: 'Avg Score',
-    training_no_sessions: 'No sessions yet',
-    training_run_session: 'Running',
-    training_routine_new: 'New Routine',
-    training_routine_unnamed: 'Unnamed',
-    training_routine_name_required: 'Please enter a name',
-    training_routine_exercise_required: 'Please add at least one exercise',
-    training_create_yourself: 'Create your own',
-    training_no_routines: 'No routines yet',
-    training_strength: 'Strength Training',
-    training_routines: 'Routines',
-    training_my_routines: 'My Routines',
-    training_discover: 'Discover',
-    training_routine_label: 'Routine',
-    training_active: 'Active',
-    training_running_label: 'Workout running',
-    training_rest_active: 'Rest active',
-    training_rest_start: 'Start rest',
-    training_last_time: 'Last time',
-    training_reps_short: 'Reps',
-    training_rec_tap: 'Tap to apply',
-    training_finish_btn: 'Finish workout',
-    training_run_active: 'Run active',
-    training_run_time: 'Run time',
-    training_run_distance: 'Distance (km)',
-    training_heartrate: 'Heart rate',
-    training_data: 'Data',
-    training_run_end: 'End run',
-    training_run_complete: 'Run complete!',
-    training_body_front: 'Front',
-    training_body_back: 'Back',
-    training_legend_recovered: 'Recovered',
-    training_legend_almost: 'Almost',
-    training_legend_medium: 'Medium',
-    training_legend_low: 'Low',
-    training_legend_caution: 'Rest',
-    training_rest_today: 'Rest today',
-    training_ready: 'Ready',
-    body_muscle_recovery: 'Muscle Recovery',
-    training_strength_dev: 'Strength Development',
-    training_avg_all_mg: 'Avg of all muscle groups',
-    training_this_month: 'this month',
-    training_in_6months: 'in 6 months',
-    training_this_year: 'this year',
-    training_in_2years: 'in 2 years',
-    training_total: 'total',
-    training_no_data: 'Not enough data yet',
-    training_no_pr_data: 'Not enough PR data',
-    training_detail_view: 'Detail view → Muscle groups',
-    training_progress: 'Progress',
-    training_history_by_mg: 'History by muscle group',
-    training_show_hide: 'Show/Hide',
-    training_ranking_improvement: 'Ranking — Improvement',
-    training_workout_done: 'Workout complete',
-    training_days_streak: 'Day Streak',
-    training_new_pr: 'New PR',
-    training_this_week: 'This Week',
-    training_continue: 'Continue →',
-    training_volume: 'Volume',
-    training_today_recommended: "Today's recommendation",
-    training_start_now: 'Start now',
-    training_free: 'Free',
-    training_muscle_recovery_title: 'Muscle recovery',
-    training_status_ready: 'ready',
-    training_status_caution: 'rest',
-    training_status_medium: 'medium',
-    training_view_details: 'View details',
-    training_prs_title: 'Personal Records',
-    training_prs_saved: 'records saved',
-    training_history_title: 'Training history',
-    training_sessions_unit: 'sessions',
-    training_nutrition_post: 'Nutrition 🍗',
-    training_got_it: 'Got it ✓',
-    training_free_workout: 'Free Workout',
-    training_history_label: 'History',
-    training_timing_now_high: 'Right away (0–30 min)',
-    training_timing_later_high: '2–3 hours later',
-    training_timing_now_medium: 'Right away (0–45 min)',
-    training_timing_later_medium: '3–4 hours later',
-    training_timing_now_low: 'Within 1 hour',
-    training_timing_later_low: '4–5 hours later',
-
-    // Nutrition
-    nutrition_title: 'Nutrition',
-    nutrition_score: 'Nutrition Score',
-    nutrition_history: 'History',
-    nutrition_report: '📊 Report',
-    nutrition_goal: 'Base Goal',
-    nutrition_burned: 'Burned',
-    nutrition_left: 'Remaining',
-    nutrition_macros: 'Macros',
-    nutrition_micros: 'Micronutrients',
-    nutrition_meals: 'Meals',
-    nutrition_breakfast: 'Breakfast',
-    nutrition_lunch: 'Lunch',
-    nutrition_dinner: 'Dinner',
-    nutrition_snacks: 'Snacks',
-    nutrition_add: 'Log calories',
-    nutrition_barcode: 'Scan barcode',
-    nutrition_ai: 'AI Photo',
-    nutrition_gallery: 'From Gallery',
-    nutrition_manual: 'Manual',
-    nutrition_goals: 'Daily Goals',
-    nutrition_protein: 'Protein',
-    nutrition_carbs: 'Carbohydrates',
-    nutrition_fat: 'Fat',
-    nutrition_kcal: 'Calories',
-    nutrition_details: 'Details',
-    nutrition_product: 'Packaged product',
-    nutrition_self: 'Enter manually',
-    nutrition_photo: 'Photograph meal',
-    nutrition_from_gallery: 'Photo from library',
-    nutrition_add_entry: 'Add entry',
-    nutrition_nothing: 'Nothing yet',
-    nutrition_entries: 'entries',
-    nutrition_entry: 'entry',
-    nutrition_ai_loading: 'AI analyzing meal…',
-    nutrition_ai_seconds: 'This takes a few seconds',
-    nutrition_day_report: 'Day Report',
-    nutrition_analyzing: 'AI analyzing your day…',
-    nutrition_detected: '🍽 Meal detected',
-    nutrition_correct: 'Is this correct?',
-    nutrition_fix: 'Correct',
-    nutrition_confirm: 'Add ✓',
-
-    // Health
-    health_title: 'Health',
-    health_hrv: 'HRV',
-    health_pulse: 'Resting Pulse',
-    health_recovery: 'Recovery',
-    health_sleep: 'Sleep',
-    health_body: 'Body',
-    health_history: 'History',
-    health_add: 'Log',
-
-    // Body
-    body_title: 'Body',
-    body_recovery: 'Muscle\nRecovery',
-    body_front: '▶ Front',
-    body_back: '◀ Back',
-    body_legend: 'Recovery',
-    body_ready: '✓ Ready',
-    body_warning: '⚠ Not recovered yet',
-    body_warning_msg: 'rest today.',
-    body_all: 'All Muscle Groups',
-    body_never: 'Never trained',
-    body_recovered: 'Recovered ✓',
-
-    // Check-in
-    checkin_eyebrow: 'Daily Check-in',
-    checkin_title: 'How are you\nfeeling today?',
-    checkin_already_title: 'Already checked in today',
-    checkin_score_label: 'Check-in Score',
-    checkin_energy: 'Energy',
-    checkin_stress: 'Stress',
-    checkin_motivation: 'Motivation',
-    checkin_save: 'Save Check-in',
-    checkin_energy_1: 'Very low',
-    checkin_energy_2: 'Low',
-    checkin_energy_3: 'Medium',
-    checkin_energy_4: 'Good',
-    checkin_energy_5: 'Top',
-    checkin_stress_1: 'No stress',
-    checkin_stress_2: 'Low',
-    checkin_stress_3: 'Moderate',
-    checkin_stress_4: 'High',
-    checkin_stress_5: 'Very high',
-
-    // Friends
-    friends_title: 'Friends',
-    friends_code: 'My Friend Code',
-    friends_stats: 'Your Stats',
-    friends_ranking: 'Leaderboard · Streak',
-    friends_add: 'Add Friend',
-    friends_share: 'Share',
-    friends_remove: 'Remove',
-    friends_empty: 'No friends yet',
-    friends_refresh: 'Refresh',
-
-    // Progress Photos
-    photos_title: 'Progress Photos',
-    photos_current: 'Current',
-    photos_compare: 'Compare',
-    photos_before: 'Before',
-    photos_after: 'Now',
-    photos_add: 'Add photo',
-    photos_empty: 'No photos yet',
-    photos_front: 'Front',
-    photos_side: 'Side',
-    photos_back: 'Back',
-
-    // Mood
-    mood_bad: 'Bad',
-    mood_ok: 'Poor',
-    mood_okay: 'Okay',
-    mood_good: 'Good',
-    mood_great: 'Great',
-
-    // Scores
-    score_best: 'Best Day',
-    score_worst: 'Weakest',
-    score_avg: 'Average',
-
-    // Onboarding
-    onboarding_welcome_title: 'Welcome to\nStride',
-    onboarding_welcome_subtitle: 'Your personal training, health and nutrition coach.',
-    onboarding_choose_language: 'Choose language',
-    onboarding_get_started: "Get started →",
-    onboarding_features_title: 'Everything in\none place',
-    onboarding_features_subtitle: 'Stride supports you in three areas.',
-    onboarding_feature_training_title: 'Training',
-    onboarding_feature_training_desc: 'Track workouts, build routines, keep an eye on personal records and muscle recovery.',
-    onboarding_feature_health_title: 'Health',
-    onboarding_feature_health_desc: 'HRV, resting heart rate, sleep, Body Battery and training readiness — automatically from Apple Health.',
-    onboarding_feature_nutrition_title: 'Nutrition',
-    onboarding_feature_nutrition_desc: 'Log calories and macros, recognize meals by photo, and track your goals.',
-    onboarding_health_title: 'Connect\nApple Health',
-    onboarding_health_subtitle: 'Stride reads sleep, HRV, resting heart rate and activity from Apple Health to calculate your recovery and training readiness. Your data stays on your device.',
-    onboarding_health_connect: 'Connect Apple Health',
-    onboarding_health_connected: '✓ Connected',
-    onboarding_health_skip: 'Connect later',
-    onboarding_health_unavailable: 'Apple Health is not available on this device.',
-    onboarding_profile_title: 'Your\nProfile',
-    onboarding_profile_subtitle: 'So Stride can give you tailored recommendations.',
-    onboarding_name_label: 'Name',
-    onboarding_name_placeholder: 'Your name',
-    onboarding_age_label: 'Age',
-    onboarding_height_label: 'Height (cm)',
-    onboarding_weight_label: 'Weight (kg)',
-    onboarding_goal_label: 'What is your goal?',
-    onboarding_finish: "Let's go 🚀",
-    onboarding_back: '← Back',
-    onboarding_next: 'Next →',
-    onboarding_name_required: 'Please enter your name',
-    onboarding_goal_masse: 'Build muscle',
-    onboarding_goal_kraft: 'Get stronger',
-    onboarding_goal_wettkampf: 'Competition',
-    onboarding_goal_abnehmen: 'Lose weight',
-    onboarding_goal_gesundheit: 'Stay healthy',
-    onboarding_goal_performance: 'Performance',
-
-    // Notifications
-    notif_settings_title: 'Notifications',
-    notif_settings_subtitle: 'Customize reminders',
-    notif_health_reminder: 'Log health data',
-    notif_health_reminder_desc: 'Daily reminder to log sleep, HRV & mood.',
-    notif_training_reminder: 'Training reminder',
-    notif_training_reminder_desc: 'Weekly reminder for your training day.',
-    notif_nutrition_reminder: 'Post-workout nutrition tip',
-    notif_nutrition_reminder_desc: 'Reminder 30 minutes after your workout ends to log a meal/protein.',
-    notif_time: 'Time',
-    notif_weekday: 'Weekday',
-    notif_permission_denied: 'Notifications are disabled. Please enable them in system settings.',
-    notif_health_title: 'Time for your check-in',
-    notif_health_body: 'Log sleep, HRV and mood to keep your training readiness up to date.',
-    notif_training_title: 'Training time 💪',
-    notif_training_body: 'Your training session is coming up — ready?',
-    notif_nutrition_title: "Don't forget nutrition 🍗",
-    notif_nutrition_body: 'Time for a protein-rich meal to support recovery.',
-    weekday_mon: 'Monday', weekday_tue: 'Tuesday', weekday_wed: 'Wednesday', weekday_thu: 'Thursday',
-    weekday_fri: 'Friday', weekday_sat: 'Saturday', weekday_sun: 'Sunday',
-
-    // Widgets
-    widget_settings_title: 'Widgets',
-    widget_settings_subtitle: 'Customize home & lock screen',
-    widget_size_small: 'Small',
-    widget_size_medium: 'Medium',
-    widget_size_large: 'Large',
-    widget_size_lock: 'Lock Screen',
-    widget_choose_content: 'Choose content',
-    widget_slot: 'Slot',
-    widget_metric_battery: 'Body Battery',
-    widget_metric_readiness: 'Training Readiness',
-    widget_metric_steps: 'Steps Today',
-    widget_metric_calories: 'Calories Today',
-    widget_metric_resting_hr: 'Resting HR',
-    widget_metric_hrv: 'HRV',
-    widget_metric_streak: 'Streak',
-    widget_metric_next_workout: 'Next Workout',
-    widget_metric_sleep: 'Sleep Quality',
-    widget_metric_stress: 'Stress Score',
-    widget_metric_muscle_recovery: 'Muscle Recovery',
-    widget_metric_weight: 'Weight',
-    widget_metric_nutrition: 'Nutrition Score',
-    widget_metric_vo2max: 'VO2max',
-    widget_metric_last_workout: 'Last Workout',
-    widget_save: 'Save',
-    widget_saved: 'Widget settings saved',
-    widget_preview: 'Preview',
-    widget_info: 'Choose what appears on each widget size. Add the widget from the home or lock screen (long press → Add Widget → Stride).',
-  },
 };
 
-const MUSCLE_NAMES_EN: Record<string, string> = {
-  'Brust': 'Chest',
-  'Rücken': 'Back',
-  'Schultern': 'Shoulders',
-  'Bizeps': 'Biceps',
-  'Trizeps': 'Triceps',
-  'Quadrizeps': 'Quads',
-  'Hamstrings': 'Hamstrings',
-  'Gluteus': 'Glutes',
-  'Waden': 'Calves',
-  'Core': 'Core',
-  'Abduktoren': 'Abductors',
-};
-
-/** Übersetzt einen intern (auf Deutsch) gespeicherten Muskelgruppennamen für die Anzeige. */
-function translateMuscle(name: string, lang: string): string {
-  if (lang !== 'en') return name;
-  return MUSCLE_NAMES_EN[name] ?? name;
+/**
+ * Muskelgruppennamen werden intern auf Deutsch gespeichert und auch so angezeigt.
+ * Die Funktion bleibt als Anzeige-Schicht erhalten, damit Aufrufstellen sich nicht
+ * darauf verlassen, dass der gespeicherte Name identisch mit dem angezeigten ist.
+ */
+function translateMuscle(name: string): string {
+  return name;
 }
 
 type TranslationKey = keyof typeof translations.de;
 
 interface LanguageContextType {
   lang: Lang;
-  setLang: (l: Lang) => void;
   t: (key: TranslationKey) => string;
 }
 
-const LanguageContext = createContext<LanguageContextType>({
-  lang: 'de',
-  setLang: () => {},
-  t: (key) => key,
-});
-
-export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = useState<Lang>('de');
-
-  useEffect(() => {
-    AsyncStorage.getItem('appLanguage').then(l => {
-      if (l === 'de' || l === 'en') setLangState(l);
-    });
-  }, []);
-
-  const setLang = useCallback(async (l: Lang) => {
-    setLangState(l);
-    await AsyncStorage.setItem('appLanguage', l);
-  }, []);
-
-  const t = useCallback((key: TranslationKey): string => {
-    return translations[lang][key] ?? translations.de[key] ?? key;
-  }, [lang]);
-
-  return (
-    <LanguageContext.Provider value={{ lang, setLang, t }}>
-      {children}
-    </LanguageContext.Provider>
-  );
+function translate(key: TranslationKey): string {
+  return translations.de[key] ?? key;
 }
 
-export function useLanguage() {
-  return useContext(LanguageContext);
+/**
+ * Die App ist einsprachig deutsch. `lang` und `t()` bleiben als API erhalten, damit
+ * Screens unverändert weiterlaufen — es gibt aber keine Umschaltung mehr.
+ */
+const LANGUAGE_VALUE: LanguageContextType = { lang: 'de', t: translate };
+
+export function useLanguage(): LanguageContextType {
+  return LANGUAGE_VALUE;
 }
 
 export { translateMuscle };

@@ -1,26 +1,32 @@
+// app/notification-settings.tsx
+// Beispiel-Screen für das Design-Regelwerk: alle Abstände, Radien und Schriftgrößen
+// kommen aus constants/design.ts, alle Flächen aus components/Card.tsx.
+
 import BackButton from '@/components/BackButton';
+import { Card } from '@/components/Card';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
-import { useLanguage } from '../constants/LanguageContext';
+import { radius, space, type } from '../constants/design';
 import { getFullPalette, useAppTheme } from '../constants/ThemeContext';
 import {
-    DEFAULT_NOTIFICATION_SETTINGS,
-    getNotificationSettings,
-    NotificationSettings,
-    requestNotificationPermissions,
-    saveNotificationSettings,
+  DEFAULT_NOTIFICATION_SETTINGS,
+  getNotificationSettings,
+  NotificationSettings,
+  requestNotificationPermissions,
+  saveNotificationSettings,
 } from '../utils/notifications';
 
+/** 1 = Sonntag … 7 = Samstag (Konvention von expo-notifications) */
 const WEEKDAYS = [
-  { value: 2, key: 'weekday_mon' },
-  { value: 3, key: 'weekday_tue' },
-  { value: 4, key: 'weekday_wed' },
-  { value: 5, key: 'weekday_thu' },
-  { value: 6, key: 'weekday_fri' },
-  { value: 7, key: 'weekday_sat' },
-  { value: 1, key: 'weekday_sun' },
+  { value: 2, label: 'Mo' },
+  { value: 3, label: 'Di' },
+  { value: 4, label: 'Mi' },
+  { value: 5, label: 'Do' },
+  { value: 6, label: 'Fr' },
+  { value: 7, label: 'Sa' },
+  { value: 1, label: 'So' },
 ] as const;
 
 function timeToDate(hour: number, minute: number): Date {
@@ -29,8 +35,11 @@ function timeToDate(hour: number, minute: number): Date {
   return d;
 }
 
+function formatTime(hour: number, minute: number): string {
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
 export default function NotificationSettingsScreen() {
-  const { t, lang } = useLanguage();
   const { colors } = useAppTheme();
   const theme = getFullPalette(colors);
   const styles = getStyles(theme);
@@ -53,26 +62,34 @@ export default function NotificationSettingsScreen() {
     if (settings.healthReminderEnabled || settings.trainingReminderEnabled || settings.nutritionReminderEnabled) {
       const granted = await requestNotificationPermissions();
       if (!granted) {
-        Alert.alert(t('error'), t('notif_permission_denied'));
+        Alert.alert(
+          'Mitteilungen nicht erlaubt',
+          'Erlaube Stride Mitteilungen in den iOS-Einstellungen, damit Erinnerungen ankommen.'
+        );
         return;
       }
     }
-    await saveNotificationSettings(settings, lang);
+    await saveNotificationSettings(settings, 'de');
     setSaved(true);
   }
 
   return (
     <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
       <BackButton />
-      <Text style={styles.headerLabel}>{t('notif_settings_subtitle')}</Text>
-      <Text style={styles.title}>{t('notif_settings_title')}</Text>
 
-      {/* Health Reminder */}
-      <View style={styles.card}>
+      <View style={styles.header}>
+        <Text style={styles.caption}>Mitteilungen</Text>
+        <Text style={styles.title}>Erinnerungen</Text>
+      </View>
+
+      {/* Health-Erinnerung */}
+      <Card style={styles.section}>
         <View style={styles.rowHeader}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.cardTitle}>{t('notif_health_reminder')}</Text>
-            <Text style={styles.cardDesc}>{t('notif_health_reminder_desc')}</Text>
+            <Text style={styles.cardTitle}>Täglicher Check-in</Text>
+            <Text style={styles.cardDesc}>
+              Erinnert dich daran, Schlaf, HRV und Stimmung einzutragen.
+            </Text>
           </View>
           <Switch
             value={settings.healthReminderEnabled}
@@ -80,16 +97,18 @@ export default function NotificationSettingsScreen() {
             trackColor={{ false: theme.border, true: theme.blue }}
           />
         </View>
+
         {settings.healthReminderEnabled && (
           <View style={styles.timeRow}>
-            <Text style={styles.timeLabel}>{t('notif_time')}</Text>
+            <Text style={styles.rowLabel}>Uhrzeit</Text>
             <TouchableOpacity style={styles.timeBtn} onPress={() => setShowHealthPicker(true)} activeOpacity={0.7}>
               <Text style={styles.timeBtnText}>
-                {String(settings.healthReminderHour).padStart(2, '0')}:{String(settings.healthReminderMinute).padStart(2, '0')}
+                {formatTime(settings.healthReminderHour, settings.healthReminderMinute)}
               </Text>
             </TouchableOpacity>
           </View>
         )}
+
         {showHealthPicker && (
           <DateTimePicker
             value={timeToDate(settings.healthReminderHour, settings.healthReminderMinute)}
@@ -105,14 +124,16 @@ export default function NotificationSettingsScreen() {
             }}
           />
         )}
-      </View>
+      </Card>
 
-      {/* Training Reminder */}
-      <View style={styles.card}>
+      {/* Trainings-Erinnerung */}
+      <Card style={styles.section}>
         <View style={styles.rowHeader}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.cardTitle}>{t('notif_training_reminder')}</Text>
-            <Text style={styles.cardDesc}>{t('notif_training_reminder_desc')}</Text>
+            <Text style={styles.cardTitle}>Trainingstag</Text>
+            <Text style={styles.cardDesc}>
+              Ein wöchentlicher Hinweis an deinem festen Trainingstag.
+            </Text>
           </View>
           <Switch
             value={settings.trainingReminderEnabled}
@@ -120,32 +141,41 @@ export default function NotificationSettingsScreen() {
             trackColor={{ false: theme.border, true: theme.blue }}
           />
         </View>
+
         {settings.trainingReminderEnabled && (
           <>
-            <Text style={[styles.timeLabel, { marginBottom: 8, marginTop: 4 }]}>{t('notif_weekday')}</Text>
-            <View style={styles.weekdayRow}>
-              {WEEKDAYS.map(w => (
-                <TouchableOpacity
-                  key={w.value}
-                  style={[styles.weekdayChip, settings.trainingReminderWeekday === w.value && styles.weekdayChipActive]}
-                  onPress={() => update('trainingReminderWeekday', w.value)}
-                  activeOpacity={0.7}>
-                  <Text style={[styles.weekdayChipText, settings.trainingReminderWeekday === w.value && styles.weekdayChipTextActive]}>
-                    {t(w.key as any).slice(0, 2)}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+            <View style={styles.weekdayBlock}>
+              <Text style={styles.rowLabel}>Wochentag</Text>
+              <View style={styles.weekdayRow}>
+                {WEEKDAYS.map(w => {
+                  const active = settings.trainingReminderWeekday === w.value;
+                  return (
+                    <TouchableOpacity
+                      key={w.value}
+                      style={[styles.weekdayChip, active && styles.weekdayChipActive]}
+                      onPress={() => update('trainingReminderWeekday', w.value)}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={[styles.weekdayChipText, active && styles.weekdayChipTextActive]}>
+                        {w.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             </View>
+
             <View style={styles.timeRow}>
-              <Text style={styles.timeLabel}>{t('notif_time')}</Text>
+              <Text style={styles.rowLabel}>Uhrzeit</Text>
               <TouchableOpacity style={styles.timeBtn} onPress={() => setShowTrainingPicker(true)} activeOpacity={0.7}>
                 <Text style={styles.timeBtnText}>
-                  {String(settings.trainingReminderHour).padStart(2, '0')}:{String(settings.trainingReminderMinute).padStart(2, '0')}
+                  {formatTime(settings.trainingReminderHour, settings.trainingReminderMinute)}
                 </Text>
               </TouchableOpacity>
             </View>
           </>
         )}
+
         {showTrainingPicker && (
           <DateTimePicker
             value={timeToDate(settings.trainingReminderHour, settings.trainingReminderMinute)}
@@ -161,14 +191,16 @@ export default function NotificationSettingsScreen() {
             }}
           />
         )}
-      </View>
+      </Card>
 
-      {/* Nutrition Reminder */}
-      <View style={styles.card}>
+      {/* Ernährungs-Erinnerung */}
+      <Card style={styles.section}>
         <View style={styles.rowHeader}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.cardTitle}>{t('notif_nutrition_reminder')}</Text>
-            <Text style={styles.cardDesc}>{t('notif_nutrition_reminder_desc')}</Text>
+            <Text style={styles.cardTitle}>Nach dem Training</Text>
+            <Text style={styles.cardDesc}>
+              30 Minuten nach einem Training ein Hinweis auf eine proteinreiche Mahlzeit.
+            </Text>
           </View>
           <Switch
             value={settings.nutritionReminderEnabled}
@@ -176,36 +208,59 @@ export default function NotificationSettingsScreen() {
             trackColor={{ false: theme.border, true: theme.blue }}
           />
         </View>
-      </View>
+      </Card>
 
-      <TouchableOpacity style={styles.saveBtn} onPress={handleSave} activeOpacity={0.85}>
-        <Text style={styles.saveBtnText}>{saved ? `✓ ${t('done')}` : t('save')}</Text>
+      <TouchableOpacity style={styles.primaryBtn} onPress={handleSave} activeOpacity={0.85}>
+        <Text style={styles.primaryBtnText}>{saved ? 'Gespeichert' : 'Speichern'}</Text>
       </TouchableOpacity>
 
-      <View style={{ height: 80 }} />
+      <View style={{ height: space.xxl * 2 }} />
     </ScrollView>
   );
 }
 
 function getStyles(theme: ReturnType<typeof getFullPalette>) {
   return StyleSheet.create({
-    container: { flex: 1, backgroundColor: theme.bg, paddingHorizontal: 20 },
-    headerLabel: { color: theme.textSecondary, fontSize: 11, letterSpacing: 1.5, textTransform: 'uppercase', marginTop: 60, marginBottom: 12 },
-    title: { color: theme.textPrimary, fontSize: 28, fontWeight: '600', marginBottom: 20 },
-    card: { backgroundColor: theme.card, borderRadius: 16, padding: 16, marginBottom: 12, ...theme.shadow },
-    rowHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-    cardTitle: { color: theme.textPrimary, fontSize: 15, fontWeight: '600', marginBottom: 4 },
-    cardDesc: { color: theme.textSecondary, fontSize: 12, lineHeight: 18 },
-    timeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14, paddingTop: 14, borderTopWidth: 0.5, borderTopColor: theme.borderLight },
-    timeLabel: { color: theme.textSecondary, fontSize: 13, fontWeight: '500' },
-    timeBtn: { backgroundColor: theme.cardSecondary, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 8 },
-    timeBtnText: { color: theme.blue, fontSize: 15, fontWeight: '700' },
-    weekdayRow: { flexDirection: 'row', gap: 6, marginBottom: 14 },
-    weekdayChip: { flex: 1, paddingVertical: 10, borderRadius: 10, backgroundColor: theme.cardSecondary, alignItems: 'center' },
+    container: { flex: 1, backgroundColor: theme.bg, paddingHorizontal: space.lg },
+
+    header: { marginBottom: space.xl },
+    caption: { ...type.caption, color: theme.textSecondary, marginBottom: space.xs },
+    title: { ...type.title, color: theme.textPrimary },
+
+    section: { marginBottom: space.md },
+    rowHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
+    cardTitle: { ...type.heading, color: theme.textPrimary, marginBottom: space.xs },
+    cardDesc: { ...type.label, color: theme.textSecondary },
+
+    rowLabel: { ...type.label, color: theme.textSecondary },
+    timeRow: {
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+      marginTop: space.lg, paddingTop: space.lg,
+      borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.borderLight,
+    },
+    timeBtn: {
+      backgroundColor: theme.cardSecondary, borderRadius: radius.pill,
+      paddingHorizontal: space.lg, paddingVertical: space.sm,
+    },
+    timeBtnText: { ...type.body, fontWeight: '600', color: theme.textPrimary },
+
+    weekdayBlock: {
+      marginTop: space.lg, paddingTop: space.lg, gap: space.sm,
+      borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.borderLight,
+    },
+    weekdayRow: { flexDirection: 'row', gap: space.sm },
+    weekdayChip: {
+      flex: 1, paddingVertical: space.md, borderRadius: radius.pill,
+      backgroundColor: theme.cardSecondary, alignItems: 'center',
+    },
     weekdayChipActive: { backgroundColor: theme.blue },
-    weekdayChipText: { color: theme.textSecondary, fontSize: 12, fontWeight: '600' },
+    weekdayChipText: { ...type.label, fontWeight: '600', color: theme.textSecondary },
     weekdayChipTextActive: { color: '#fff' },
-    saveBtn: { backgroundColor: theme.blue, borderRadius: 14, padding: 16, alignItems: 'center', marginTop: 8 },
-    saveBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+
+    primaryBtn: {
+      backgroundColor: theme.blue, borderRadius: radius.card,
+      padding: space.lg, alignItems: 'center', marginTop: space.md,
+    },
+    primaryBtnText: { ...type.body, fontWeight: '600', color: '#fff' },
   });
 }

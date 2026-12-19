@@ -1,4 +1,7 @@
 // app/(tabs)/index.tsx
+// Startseite. Feste Kartenreihenfolge — die frühere Layout-Konfiguration
+// (EditHomeCardsModal + utils/homeLayout.ts) ist entfallen.
+
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,12 +11,10 @@ import {
   TouchableOpacity, View,
 } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { EditHomeCardsModal } from '../../components/EditHomeCardsModal';
 import { GradientBar } from '../../components/GradientBar';
-import { translateMuscle, useLanguage } from '../../constants/LanguageContext';
-import { getFullPalette, THEMES, useAppTheme } from '../../constants/ThemeContext';
+import { translateMuscle } from '../../constants/LanguageContext';
+import { getFullPalette, THEME_MODES, useAppTheme } from '../../constants/ThemeContext';
 import { getTrainingReadiness, recalcBodyBattery, TrainingReadiness } from '../../utils/applehealth';
-import { DEFAULT_HOME_LAYOUT, getHomeLayout, HomeCardConfig, HomeCardId, saveHomeLayout } from '../../utils/homeLayout';
 import { getEffectiveNutritionGoal } from '../../utils/nutritionGoal';
 import { syncWidgetData } from '../../utils/widgetData';
 
@@ -34,6 +35,7 @@ function formatTime(raw: string): string {
   } catch { return '—'; }
 }
 function todayKey() { return new Date().toISOString().slice(0, 10); }
+
 // Renormalisiert die Gewichtung auf die tatsächlich vorhandenen Komponenten, statt einen
 // erfundenen Neutralwert (50) für fehlende Check-in-/Battery-Daten einzusetzen — dasselbe Pattern
 // wie in calculateSleepScore()/calcRecovery() (utils/applehealth.ts). Ein erfundener Neutralwert
@@ -63,19 +65,12 @@ function scoreColor(s: number, accent: string): string {
   return 'rgba(128,128,128,0.3)';
 }
 
-const JOURNAL_PROMPTS_DE = [
+const JOURNAL_PROMPTS = [
   'Wie war das heutige Training? Was hat gut geklappt?',
   'Was nimmst du aus dem heutigen Tag mit?',
   'Wie fühlst du dich mental und körperlich?',
   'Was willst du morgen besser machen?',
   'Beschreibe deine Energie und Motivation heute.',
-];
-const JOURNAL_PROMPTS_EN = [
-  'How was today\'s training? What went well?',
-  'What are you taking away from today?',
-  'How do you feel mentally and physically?',
-  'What do you want to do better tomorrow?',
-  'Describe your energy and motivation today.',
 ];
 
 function Ring({ value, size, stroke, color, track, children }: {
@@ -122,18 +117,15 @@ function PillDivider({ light }: { light?: boolean }) {
 interface JournalEntry { date: string; text: string; mood: number; saved: string; }
 const MOODS = ['😞', '😕', '😐', '🙂', '😄'];
 const MOOD_COLORS = ['#F87171', '#FB923C', '#FBBF24', '#4ADE80', '#34D399'];
+const MOOD_LABELS = ['Schlecht', 'Mäßig', 'Okay', 'Gut', 'Super'];
 
-function JournalModal({ visible, entry, accent, isDark, onSave, onClose, lang }: {
+function JournalModal({ visible, entry, accent, isDark, onSave, onClose }: {
   visible: boolean; entry: JournalEntry | null; accent: string; isDark: boolean;
-  onSave: (e: JournalEntry) => void; onClose: () => void; lang: string;
+  onSave: (e: JournalEntry) => void; onClose: () => void;
 }) {
   const [text, setText] = useState('');
   const [mood, setMood] = useState(3);
-  const prompts = lang === 'en' ? JOURNAL_PROMPTS_EN : JOURNAL_PROMPTS_DE;
-  const prompt = useRef(prompts[Math.floor(Math.random() * prompts.length)]).current;
-  const moodLabels = lang === 'en'
-    ? ['Bad', 'Poor', 'Okay', 'Good', 'Great']
-    : ['Schlecht', 'Mäßig', 'Okay', 'Gut', 'Super'];
+  const prompt = useRef(JOURNAL_PROMPTS[Math.floor(Math.random() * JOURNAL_PROMPTS.length)]).current;
 
   const bg = isDark ? '#1C1917' : '#FFFFFF';
   const cardAlt = isDark ? '#242120' : '#F5F0EC';
@@ -160,18 +152,16 @@ function JournalModal({ visible, entry, accent, isDark, onSave, onClose, lang }:
           <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: isDark ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.15)', alignSelf: 'center', marginBottom: 20 }} />
           <View style={{ paddingHorizontal: 24, paddingBottom: 8 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <Text style={{ fontSize: 22, fontWeight: '800', color: txtCol, letterSpacing: -0.5 }}>
-                {lang === 'en' ? 'Daily Note' : 'Tagesnotiz'}
-              </Text>
+              <Text style={{ fontSize: 22, fontWeight: '800', color: txtCol, letterSpacing: -0.5 }}>Tagesnotiz</Text>
               <TouchableOpacity onPress={onClose} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: cardAlt }}>
-                <Text style={{ color: mutCol, fontSize: 13, fontWeight: '600' }}>{lang === 'en' ? 'Close' : 'Schließen'}</Text>
+                <Text style={{ color: mutCol, fontSize: 13, fontWeight: '600' }}>Schließen</Text>
               </TouchableOpacity>
             </View>
             <Text style={{ fontSize: 12, color: dimCol, marginBottom: 20 }}>
-              {new Date().toLocaleDateString(lang === 'en' ? 'en-GB' : 'de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}
+              {new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}
             </Text>
             <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: dimCol, marginBottom: 10 }}>
-              {lang === 'en' ? 'How was your day?' : 'Wie war dein Tag?'}
+              Wie war dein Tag?
             </Text>
             <View style={{ flexDirection: 'row', gap: 8, marginBottom: 20 }}>
               {MOODS.map((emoji, i) => (
@@ -181,12 +171,12 @@ function JournalModal({ visible, entry, accent, isDark, onSave, onClose, lang }:
                     borderWidth: 1.5, borderColor: mood === i + 1 ? MOOD_COLORS[i] : border }}>
                   <Text style={{ fontSize: 24 }}>{emoji}</Text>
                   <Text style={{ fontSize: 9, fontWeight: '700', marginTop: 4,
-                    color: mood === i + 1 ? MOOD_COLORS[i] : dimCol }}>{moodLabels[i]}</Text>
+                    color: mood === i + 1 ? MOOD_COLORS[i] : dimCol }}>{MOOD_LABELS[i]}</Text>
                 </TouchableOpacity>
               ))}
             </View>
             <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: dimCol, marginBottom: 10 }}>
-              {lang === 'en' ? 'Note' : 'Notiz'}
+              Notiz
             </Text>
             <TextInput
               style={{ backgroundColor: cardAlt, borderRadius: 16, padding: 16, color: txtCol,
@@ -198,7 +188,7 @@ function JournalModal({ visible, entry, accent, isDark, onSave, onClose, lang }:
             <TouchableOpacity onPress={save}
               style={{ backgroundColor: accent, borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 16, marginBottom: 8 }}>
               <Text style={{ color: '#fff', fontWeight: '800', fontSize: 16 }}>
-                {text.trim() ? (lang === 'en' ? 'Save' : 'Speichern') : (lang === 'en' ? 'Done' : 'Fertig')}
+                {text.trim() ? 'Speichern' : 'Fertig'}
               </Text>
             </TouchableOpacity>
             <View style={{ height: 16 }} />
@@ -210,8 +200,7 @@ function JournalModal({ visible, entry, accent, isDark, onSave, onClose, lang }:
 }
 
 export default function HomeScreen() {
-  const { colors, themeIndex, setTheme } = useAppTheme();
-  const { lang, setLang, t } = useLanguage();
+  const { colors, mode, setMode } = useAppTheme();
   const [checkin,   setCheckin]   = useState<any>(null);
   const [sleep,     setSleep]     = useState<any>(null);
   const [battery,   setBattery]   = useState<any>(null);
@@ -222,11 +211,7 @@ export default function HomeScreen() {
   const [menuOpen,  setMenuOpen]  = useState(false);
   const [themePicker,  setThemePicker]  = useState(false);
   const [journalOpen,  setJournalOpen]  = useState(false);
-  const [langPicker,   setLangPicker]   = useState(false);
-  const [streak,       setStreak]       = useState(0);
   const [readiness,    setReadiness]    = useState<TrainingReadiness | null>(null);
-  const [homeLayout,   setHomeLayout]   = useState<HomeCardConfig[]>(DEFAULT_HOME_LAYOUT);
-  const [editHomeOpen, setEditHomeOpen] = useState(false);
 
   const fade     = useRef(new Animated.Value(0)).current;
   const menuX    = useRef(new Animated.Value(W)).current;
@@ -236,26 +221,11 @@ export default function HomeScreen() {
     loadAll();
     fade.setValue(0);
     Animated.timing(fade, { toValue: 1, duration: 500, useNativeDriver: true }).start();
-  }, [lang]));
+  }, []));
 
   async function loadAll() {
     try {
       const today = todayKey();
-      const rawWo = await AsyncStorage.getItem('workouts');
-      const allWo = rawWo ? JSON.parse(rawWo) : [];
-      const sortedWo = [...allWo].filter(w => w.type === 'gym' || w.type === 'judo' || w.type === 'run')
-        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      let st = 0, checkD = new Date(); checkD.setHours(0,0,0,0);
-      for (let i = 0; i < 365; i++) {
-        const ds = checkD.toISOString().slice(0,10);
-        const prev = new Date(checkD); prev.setDate(prev.getDate()-1);
-        if (sortedWo.some(w => w.date.slice(0,10) === ds)) { st++; checkD = prev; }
-        else if (i === 0 && sortedWo.some(w => w.date.slice(0,10) === prev.toISOString().slice(0,10))) { checkD = prev; }
-        else break;
-      }
-      setStreak(st);
-      setHomeLayout(await getHomeLayout());
-
       await recalcBodyBattery();
 
       const [rc, rs, rb, rp, rn, effectiveGoal, rj, rm] = await Promise.all([
@@ -272,7 +242,6 @@ export default function HomeScreen() {
       if (rs) { const s = JSON.parse(rs); if (isToday(s.date ?? '')) setSleep(s); }
       if (rb) { const b = JSON.parse(rb); if (isToday(b.date ?? '')) setBattery(b); }
       if (rp) setProfile(JSON.parse(rp));
-      const nutriGoal = effectiveGoal;
       const nutriLog = rn ? JSON.parse(rn) : null;
       const nutriEntries: any[] = nutriLog?.entries ?? [];
       const nutriTotals = nutriEntries.reduce((s: any, e: any) => ({
@@ -282,7 +251,7 @@ export default function HomeScreen() {
         fat: s.fat + (e.macros?.fat ?? 0),
       }), { kcal: 0, protein: 0, carbs: 0, fat: 0 });
       setNutrition({
-        goal: nutriGoal.kcal,
+        goal: effectiveGoal.kcal,
         eaten: Math.round(nutriTotals.kcal),
         protein: Math.round(nutriTotals.protein),
         carbs: Math.round(nutriTotals.carbs),
@@ -290,8 +259,8 @@ export default function HomeScreen() {
       });
       if (rj) setJournal(JSON.parse(rj));
       if (rm) setMuscles(JSON.parse(rm));
-      setReadiness(await getTrainingReadiness(lang));
-      syncWidgetData(lang).catch(() => {});
+      setReadiness(await getTrainingReadiness());
+      syncWidgetData().catch(() => {});
     } catch {}
   }
 
@@ -320,7 +289,7 @@ export default function HomeScreen() {
 
   const score      = calcScore(checkin, sleep, battery);
   const sc         = scoreColor(score, colors.accent);
-  const name       = profile?.name?.split(' ')[0] ?? (lang === 'en' ? 'Athlete' : 'Athlet');
+  const name       = profile?.name?.split(' ')[0] ?? 'Athlet';
   const initial    = name.charAt(0).toUpperCase();
   const sleepScore = sleep?.sleepScore ?? 0;
   const battLevel  = battery?.level ?? 0;
@@ -341,18 +310,9 @@ export default function HomeScreen() {
   const MUSCLES     = ['Brust','Rücken','Schultern','Bizeps','Trizeps','Quadrizeps','Hamstrings','Gluteus','Waden','Core','Abduktoren'];
   const journalMoodColor = journal ? MOOD_COLORS[journal.mood - 1] : colors.accent;
   const journalMoodEmoji = journal ? MOODS[journal.mood - 1] : null;
-  const moodLabels = lang === 'en'
-    ? ['Bad', 'Poor', 'Okay', 'Good', 'Great']
-    : ['Schlecht', 'Mäßig', 'Okay', 'Gut', 'Super'];
 
   function getGreeting() {
     const h = new Date().getHours();
-    if (lang === 'en') {
-      if (h < 5)  return 'Good Night';
-      if (h < 12) return 'Good Morning';
-      if (h < 18) return 'Good Day';
-      return 'Good Evening';
-    }
     if (h < 5)  return 'Gute Nacht';
     if (h < 12) return 'Guten Morgen';
     if (h < 18) return 'Guten Tag';
@@ -360,23 +320,24 @@ export default function HomeScreen() {
   }
 
   function scoreLabel(s: number) {
-    if (s >= 80) return t('home_optimal');
-    if (s >= 65) return t('home_good');
-    if (s >= 45) return t('home_moderate');
-    if (s > 0)   return t('home_low');
-    return t('home_no_entry');
+    if (s >= 80) return 'Optimal';
+    if (s >= 65) return 'Gut';
+    if (s >= 45) return 'Moderat';
+    if (s > 0)   return 'Niedrig';
+    return 'Kein Eintrag';
   }
 
   const menuItems = [
-    { label: t('menu_appearance'), icon: '🎨', onPress: () => { closeMenu(); setTimeout(() => setThemePicker(true), 300); }},
-    { label: t('menu_profile'),    icon: '👤', onPress: () => { closeMenu(); router.push('/profile' as any); }},
-    { label: t('menu_athlete_profile'), icon: '🥇', onPress: () => { closeMenu(); router.push('/athlete-profile' as any); }},
-    { label: t('menu_achievements'), icon: '🏆', onPress: () => { closeMenu(); router.push('/achievements' as any); }},
-    { label: t('menu_history'),    icon: '📊', onPress: () => { closeMenu(); router.push('/(tabs)/history' as any); }},
-    { label: t('menu_friends'),    icon: '👥', onPress: () => { closeMenu(); router.push('/friends' as any); }},
-    { label: t('menu_photos'),     icon: '📸', onPress: () => { closeMenu(); router.push('/progress-photos' as any); }},
-    { label: t('menu_language'),   icon: '🌐', onPress: () => { closeMenu(); setTimeout(() => setLangPicker(true), 300); }},
+    { label: 'Erscheinungsbild', icon: '🎨', onPress: () => { closeMenu(); setTimeout(() => setThemePicker(true), 300); }},
+    { label: 'Mein Profil',      icon: '👤', onPress: () => { closeMenu(); router.push('/profile' as any); }},
+    { label: 'Athleten-Profil',  icon: '🥇', onPress: () => { closeMenu(); router.push('/athlete-profile' as any); }},
+    { label: 'Abzeichen',        icon: '🏆', onPress: () => { closeMenu(); router.push('/achievements' as any); }},
+    { label: 'Verlauf',          icon: '📊', onPress: () => { closeMenu(); router.push('/(tabs)/history' as any); }},
+    { label: 'Freunde',          icon: '👥', onPress: () => { closeMenu(); router.push('/friends' as any); }},
+    { label: 'Fortschrittsfotos', icon: '📸', onPress: () => { closeMenu(); router.push('/progress-photos' as any); }},
   ];
+
+  const cardBase = [s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 12, ...theme.shadow }];
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -387,26 +348,14 @@ export default function HomeScreen() {
           <View style={s.header}>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 11, color: textDim, fontWeight: '600', letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 6 }}>
-                {new Date().toLocaleDateString(lang === 'en' ? 'en-GB' : 'de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}
+                {new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}
               </Text>
               <Text style={{ fontSize: 32, fontWeight: '800', color: textPrimary, letterSpacing: -1, lineHeight: 34 }}>
                 {getGreeting()}
               </Text>
               <Text style={{ fontSize: 13, color: textMuted, marginTop: 5, fontWeight: '500' }}>
-                {t('home_welcome')}, {name} 👋
+                Willkommen zurück, {name}
               </Text>
-              {streak > 0 && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5,
-                    backgroundColor: streak >= 7 ? 'rgba(249,115,22,0.12)' : 'rgba(251,191,36,0.12)',
-                    borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5 }}>
-                    <Text style={{ fontSize: 14 }}>🔥</Text>
-                    <Text style={{ fontSize: 13, fontWeight: '800', color: streak >= 7 ? '#F97316' : '#FBBF24' }}>
-                      {streak} {t('home_streak')}
-                    </Text>
-                  </View>
-                </View>
-              )}
             </View>
             <TouchableOpacity onPress={openMenu} style={[s.iconBtn, { backgroundColor: colors.card, borderColor: cardBorder }]} activeOpacity={0.7}>
               <View style={{ gap: 4, alignItems: 'center' }}>
@@ -417,12 +366,8 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
 
-          {(() => {
-            const cards: Partial<Record<HomeCardId, React.ReactNode>> = {};
-
-          /* PERFORMANCE SCORE */
-          cards.performance = (
-          <View style={[s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 12, ...theme.shadow }]}>
+          {/* PERFORMANCE SCORE */}
+          <View style={cardBase}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 20 }}>
               <Ring value={score} size={100} stroke={7} color={sc} track={isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'}>
                 <View style={{ alignItems: 'center' }}>
@@ -431,27 +376,25 @@ export default function HomeScreen() {
                 </View>
               </Ring>
               <View style={{ flex: 1 }}>
-                <SectionLabel label={t('home_performance')} light={isDark} />
+                <SectionLabel label="Performance Score" light={isDark} />
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
                   <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: sc }} />
                   <Text style={{ fontSize: 15, fontWeight: '700', color: sc }}>{scoreLabel(score)}</Text>
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <StatPill label={lang === 'en' ? 'Sleep' : 'Schlaf'} value={sleepScore ? `${sleepScore}` : '—'} color={sleepScore >= 70 ? '#4ADE80' : sleepScore >= 50 ? '#FBBF24' : textMuted} light={isDark} />
+                  <StatPill label="Schlaf" value={sleepScore ? `${sleepScore}` : '—'} color={sleepScore >= 70 ? '#4ADE80' : sleepScore >= 50 ? '#FBBF24' : textMuted} light={isDark} />
                   <PillDivider light={isDark} />
-                  <StatPill label="Energy" value={battLevel ? `${battLevel}%` : '—'} color={battColor} light={isDark} />
+                  <StatPill label="Energie" value={battLevel ? `${battLevel}%` : '—'} color={battColor} light={isDark} />
                 </View>
               </View>
             </View>
           </View>
-          );
 
-          /* SLEEP */
-          cards.sleep = (
-          <View style={[s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 12, ...theme.shadow }]}>
+          {/* SCHLAF */}
+          <View style={cardBase}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <View style={{ flex: 1 }}>
-                <SectionLabel label={t('home_sleep_last')} light={isDark} />
+                <SectionLabel label="Schlaf letzte Nacht" light={isDark} />
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginBottom: 6 }}>
                   <Text style={{ fontSize: 40, fontWeight: '800', color: textPrimary, letterSpacing: -1.5, lineHeight: 42 }}>
                     {sleepHours > 0 ? sleepHours.toFixed(1) : '—'}
@@ -460,16 +403,16 @@ export default function HomeScreen() {
                 </View>
                 <View style={{ flexDirection: 'row', gap: 16, marginTop: 6 }}>
                   <View>
-                    <Text style={{ fontSize: 10, color: textDim, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 }}>{t('home_fall_asleep')}</Text>
+                    <Text style={{ fontSize: 10, color: textDim, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 }}>Schlafen</Text>
                     <Text style={{ fontSize: 14, fontWeight: '700', color: textMuted, marginTop: 2 }}>{bedDisplay}</Text>
                   </View>
                   <View>
-                    <Text style={{ fontSize: 10, color: textDim, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 }}>{t('home_wake_up')}</Text>
+                    <Text style={{ fontSize: 10, color: textDim, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 }}>Aufwachen</Text>
                     <Text style={{ fontSize: 14, fontWeight: '700', color: textMuted, marginTop: 2 }}>{wakeDisplay}</Text>
                   </View>
                   {sleep?.deepPct && (
                     <View>
-                      <Text style={{ fontSize: 10, color: textDim, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 }}>{lang === 'en' ? 'Deep' : 'Tief'}</Text>
+                      <Text style={{ fontSize: 10, color: textDim, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 }}>Tief</Text>
                       <Text style={{ fontSize: 14, fontWeight: '700', color: textMuted, marginTop: 2 }}>{sleep.deepPct}%</Text>
                     </View>
                   )}
@@ -484,24 +427,22 @@ export default function HomeScreen() {
                 <GradientBar pct={(sleepHours / 9) * 100} color="#818CF8" trackColor={isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'} height={4} />
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
                   <Text style={{ fontSize: 9, color: textDim }}>0h</Text>
-                  <Text style={{ fontSize: 9, color: textDim }}>{lang === 'en' ? 'Goal: 8h' : 'Ziel: 8h'}</Text>
+                  <Text style={{ fontSize: 9, color: textDim }}>Ziel: 8h</Text>
                   <Text style={{ fontSize: 9, color: textDim }}>9h</Text>
                 </View>
               </View>
             )}
             <TouchableOpacity onPress={() => router.push('/sleep-details' as any)} style={[s.cardBtn, { borderColor: cardBorder }]} activeOpacity={0.7}>
-              <Text style={{ fontSize: 12, fontWeight: '700', color: '#818CF8' }}>{t('home_sleep_details')}</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#818CF8' }}>Schlaf-Details</Text>
               <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
                 <Path d="M9 18l6-6-6-6" stroke="#818CF8" strokeWidth={2} strokeLinecap="round" />
               </Svg>
             </TouchableOpacity>
           </View>
-          );
 
-          /* ENERGY */
-          cards.energy = (
-          <View style={[s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 12, ...theme.shadow }]}>
-            <SectionLabel label={t('home_energy')} light={isDark} />
+          {/* ENERGIE */}
+          <View style={cardBase}>
+            <SectionLabel label="Energie & Body Battery" light={isDark} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 20 }}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginBottom: 10 }}>
@@ -509,10 +450,10 @@ export default function HomeScreen() {
                   {battLevel > 0 && <Text style={{ fontSize: 16, color: textMuted, fontWeight: '600' }}>%</Text>}
                 </View>
                 <Text style={{ fontSize: 13, color: textMuted, fontWeight: '500', marginBottom: 14 }}>
-                  {battLevel >= 65 ? t('home_energy_high') :
-                   battLevel >= 35 ? t('home_energy_medium') :
-                   battLevel > 0  ? t('home_energy_low') :
-                   t('home_energy_none')}
+                  {battLevel >= 65 ? 'Hoch — bereit für intensives Training' :
+                   battLevel >= 35 ? 'Moderat — leichte bis mittlere Belastung' :
+                   battLevel > 0  ? 'Niedrig — Erholung empfohlen' :
+                   'Noch kein Eintrag heute'}
                 </Text>
                 <GradientBar pct={battLevel} color={battColor} trackColor={isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'} height={8} />
               </View>
@@ -525,26 +466,24 @@ export default function HomeScreen() {
               </View>
             </View>
             <TouchableOpacity onPress={() => router.push('/battery' as any)} style={[s.cardBtn, { borderColor: cardBorder }]} activeOpacity={0.7}>
-              <Text style={{ fontSize: 12, fontWeight: '700', color: battColor !== textDim ? battColor : colors.accent }}>{t('home_energy_log')}</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: battColor !== textDim ? battColor : colors.accent }}>Energie eintragen</Text>
               <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
                 <Path d="M9 18l6-6-6-6" stroke={battColor !== textDim ? battColor : colors.accent} strokeWidth={2} strokeLinecap="round" />
               </Svg>
             </TouchableOpacity>
           </View>
-          );
 
-          /* NUTRITION */
-          cards.nutrition = (
-          <View style={[s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 12, ...theme.shadow }]}>
+          {/* ERNÄHRUNG */}
+          <View style={cardBase}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <View style={{ flex: 1 }}>
-                <SectionLabel label={t('home_nutrition')} light={isDark} />
+                <SectionLabel label="Ernährung heute" light={isDark} />
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginBottom: 6 }}>
                   <Text style={{ fontSize: 36, fontWeight: '800', color: textPrimary, letterSpacing: -1, lineHeight: 38 }}>{kcalEaten || '—'}</Text>
                   {kcalEaten > 0 && <Text style={{ fontSize: 14, color: textMuted, fontWeight: '600' }}>kcal</Text>}
                 </View>
                 <Text style={{ fontSize: 13, color: textMuted, marginBottom: 14 }}>
-                  {kcalGoal > 0 ? `${t('home_nutrition_goal')}: ${kcalGoal} kcal · ${kcalPct}% ${t('home_nutrition_reached')}` : (lang === 'en' ? 'No goal set' : 'Kein Ziel gesetzt')}
+                  {kcalGoal > 0 ? `Ziel: ${kcalGoal} kcal · ${kcalPct}% erreicht` : 'Kein Ziel gesetzt'}
                 </Text>
               </View>
               <Ring value={kcalPct} size={72} stroke={6} color={colors.accent} track={isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)'}>
@@ -552,25 +491,23 @@ export default function HomeScreen() {
               </Ring>
             </View>
             <View style={{ flexDirection: 'row', backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)', borderRadius: 14, padding: 14, marginBottom: 14 }}>
-              <StatPill label={t('nutrition_protein')} value={nutrition?.protein ? `${nutrition.protein}g` : '—'} color="#4ADE80" light={isDark} />
+              <StatPill label="Protein" value={nutrition?.protein ? `${nutrition.protein}g` : '—'} color="#4ADE80" light={isDark} />
               <PillDivider light={isDark} />
-              <StatPill label="Carbs" value={nutrition?.carbs ? `${nutrition.carbs}g` : '—'} color="#60A5FA" light={isDark} />
+              <StatPill label="Kohlenhydrate" value={nutrition?.carbs ? `${nutrition.carbs}g` : '—'} color="#60A5FA" light={isDark} />
               <PillDivider light={isDark} />
-              <StatPill label={t('nutrition_fat')} value={nutrition?.fat ? `${nutrition.fat}g` : '—'} color="#FBBF24" light={isDark} />
+              <StatPill label="Fett" value={nutrition?.fat ? `${nutrition.fat}g` : '—'} color="#FBBF24" light={isDark} />
             </View>
             <TouchableOpacity onPress={() => router.push('/nutrition' as any)} style={[s.cardBtn, { borderColor: cardBorder }]} activeOpacity={0.7}>
-              <Text style={{ fontSize: 12, fontWeight: '700', color: colors.accent }}>{t('home_nutrition_log')}</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: colors.accent }}>Mahlzeit eintragen</Text>
               <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
                 <Path d="M9 18l6-6-6-6" stroke={colors.accent} strokeWidth={2} strokeLinecap="round" />
               </Svg>
             </TouchableOpacity>
           </View>
-          );
 
-          /* TRAINING READINESS */
-          cards.readiness = (
-          <View style={[s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 12, ...theme.shadow }]}>
-            <SectionLabel label={t('home_readiness')} light={isDark} />
+          {/* TRAININGSBEREITSCHAFT */}
+          <View style={cardBase}>
+            <SectionLabel label="Trainingsbereitschaft" light={isDark} />
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 28, fontWeight: '800', color: readiness?.color ?? textPrimary, letterSpacing: -0.5 }}>
@@ -592,7 +529,7 @@ export default function HomeScreen() {
                     backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)',
                     borderRadius: 20, paddingHorizontal: 10, paddingVertical: 5 }}>
                     <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: col }} />
-                    <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>{translateMuscle(m, lang)}</Text>
+                    <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>{translateMuscle(m)}</Text>
                   </View>
                 );
               })}
@@ -600,18 +537,16 @@ export default function HomeScreen() {
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TouchableOpacity onPress={() => router.push('/training' as any)} activeOpacity={0.85}
                 style={{ flex: 1.4, backgroundColor: colors.accent, borderRadius: 14, padding: 13, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ fontSize: 13, fontWeight: '800', color: '#fff' }}>{t('home_start_training')}</Text>
+                <Text style={{ fontSize: 13, fontWeight: '800', color: '#fff' }}>Training starten</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={() => router.push('/body' as any)} activeOpacity={0.85}
                 style={{ flex: 1, backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)', borderRadius: 14, padding: 13, alignItems: 'center', borderWidth: 1, borderColor: cardBorder }}>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: textMuted }}>{t('home_recovery')}</Text>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: textMuted }}>Erholung</Text>
               </TouchableOpacity>
             </View>
           </View>
-          );
 
-          /* DAILY JOURNAL */
-          cards.journal = (
+          {/* TAGESNOTIZ */}
           <TouchableOpacity onPress={() => setJournalOpen(true)}
             style={[s.card, { marginHorizontal: 16, marginBottom: 12,
               backgroundColor: journal ? colors.card : 'transparent',
@@ -628,41 +563,39 @@ export default function HomeScreen() {
                     <Text style={{ fontSize: 20 }}>{journalMoodEmoji}</Text>
                     <View>
                       <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: journalMoodColor }}>
-                        {t('home_journal_title')}
+                        Tagesnotiz
                       </Text>
                       <Text style={{ fontSize: 11, color: textDim, marginTop: 1 }}>
-                        {moodLabels[journal.mood - 1]} · {formatTime(journal.saved)}
+                        {MOOD_LABELS[journal.mood - 1]} · {formatTime(journal.saved)}
                       </Text>
                     </View>
                   </View>
                   <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, backgroundColor: journalMoodColor + '20' }}>
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: journalMoodColor }}>{t('edit')}</Text>
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: journalMoodColor }}>Bearbeiten</Text>
                   </View>
                 </View>
                 {journal.text
                   ? <Text style={{ fontSize: 14, color: textMuted, lineHeight: 21 }} numberOfLines={3}>{journal.text}</Text>
-                  : <Text style={{ fontSize: 14, color: textDim, fontStyle: 'italic' }}>{lang === 'en' ? 'No note — only mood captured.' : 'Keine Notiz — nur Stimmung erfasst.'}</Text>
+                  : <Text style={{ fontSize: 14, color: textDim, fontStyle: 'italic' }}>Keine Notiz — nur Stimmung erfasst.</Text>
                 }
               </View>
             ) : (
               <View style={{ alignItems: 'center', paddingVertical: 8 }}>
                 <Text style={{ fontSize: 28, marginBottom: 8 }}>📓</Text>
-                <Text style={{ fontSize: 15, fontWeight: '700', color: textPrimary, marginBottom: 4 }}>{t('home_journal')}</Text>
-                <Text style={{ fontSize: 13, color: textDim, textAlign: 'center' }}>{t('home_journal_subtitle')}</Text>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: textPrimary, marginBottom: 4 }}>Tagesnotiz schreiben</Text>
+                <Text style={{ fontSize: 13, color: textDim, textAlign: 'center' }}>Wie war dein Tag? Stimmung, Training, Gedanken.</Text>
               </View>
             )}
           </TouchableOpacity>
-          );
 
-          /* TODAY'S TASKS */
-          cards.todo = (
+          {/* HEUTE ERLEDIGEN */}
           <View style={[s.card, { backgroundColor: colors.card, marginHorizontal: 16, marginBottom: 24, ...theme.shadow }]}>
-            <SectionLabel label={t('home_todo')} light={isDark} />
+            <SectionLabel label="Heute erledigen" light={isDark} />
             {[
-              { label: t('home_todo_sleep'),   done: !!sleep,       route: '/sleep',   icon: '🌙' },
-              { label: t('home_todo_checkin'), done: !!checkin,     route: '/checkin', icon: '✅' },
-              { label: t('home_todo_battery'), done: battLevel > 0, route: '/battery', icon: '⚡' },
-              { label: t('home_todo_journal'), done: !!journal,     route: null,       icon: '📓', onPress: () => setJournalOpen(true) },
+              { label: 'Schlaf erfassen', done: !!sleep,       route: '/sleep',   icon: '🌙', onPress: undefined as (() => void) | undefined },
+              { label: 'Daily Check-in',  done: !!checkin,     route: '/checkin', icon: '✅', onPress: undefined as (() => void) | undefined },
+              { label: 'Body Battery',    done: battLevel > 0, route: '/battery', icon: '⚡', onPress: undefined as (() => void) | undefined },
+              { label: 'Tagesnotiz',      done: !!journal,     route: null,       icon: '📓', onPress: () => setJournalOpen(true) },
             ].map((item, i) => (
               <TouchableOpacity key={item.label}
                 onPress={() => { if (item.done) return; if (item.onPress) item.onPress(); else if (item.route) router.push(item.route as any); }}
@@ -684,23 +617,11 @@ export default function HomeScreen() {
               </TouchableOpacity>
             ))}
           </View>
-          );
-
-            return homeLayout
-              .filter(c => c.visible && cards[c.id])
-              .map(c => <React.Fragment key={c.id}>{cards[c.id]}</React.Fragment>);
-          })()}
-
-          <TouchableOpacity onPress={() => setEditHomeOpen(true)} activeOpacity={0.6}
-            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 14 }}>
-            <Text style={{ fontSize: 13 }}>⚙️</Text>
-            <Text style={{ fontSize: 12, fontWeight: '600', color: textDim }}>{t('home_customize')}</Text>
-          </TouchableOpacity>
 
         </Animated.View>
       </ScrollView>
 
-      {/* SIDE MENU */}
+      {/* SEITENMENÜ */}
       {menuOpen && (
         <Animated.View style={[StyleSheet.absoluteFill, { opacity: menuFade }]}>
           <TouchableOpacity style={StyleSheet.absoluteFill} onPress={closeMenu} activeOpacity={1}>
@@ -712,7 +633,7 @@ export default function HomeScreen() {
                 <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: colors.accent + '25', alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
                   <Text style={{ fontSize: 22, fontWeight: '700', color: colors.accent }}>{initial}</Text>
                 </View>
-                <Text style={{ fontSize: 18, fontWeight: '800', color: textPrimary }}>{profile?.name ?? (lang === 'en' ? 'Athlete' : 'Athlet')}</Text>
+                <Text style={{ fontSize: 18, fontWeight: '800', color: textPrimary }}>{profile?.name ?? 'Athlet'}</Text>
                 <Text style={{ fontSize: 13, color: textMuted, marginTop: 3 }}>{profile?.sport ?? 'Performance Athlete'}</Text>
               </View>
               {menuItems.map(item => (
@@ -731,56 +652,25 @@ export default function HomeScreen() {
         </Animated.View>
       )}
 
-      {/* THEME PICKER */}
+      {/* ERSCHEINUNGSBILD */}
       <Modal visible={themePicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setThemePicker(false)}>
         <View style={{ flex: 1, backgroundColor: colors.bg, padding: 24 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, marginTop: 8 }}>
-            <Text style={{ fontSize: 22, fontWeight: '700', color: textPrimary }}>{t('menu_appearance')}</Text>
+            <Text style={{ fontSize: 22, fontWeight: '700', color: textPrimary }}>Erscheinungsbild</Text>
             <TouchableOpacity onPress={() => setThemePicker(false)}>
-              <Text style={{ color: colors.accent, fontSize: 16, fontWeight: '600' }}>{t('done')}</Text>
+              <Text style={{ color: colors.accent, fontSize: 16, fontWeight: '600' }}>Fertig</Text>
             </TouchableOpacity>
           </View>
-          <ScrollView showsVerticalScrollIndicator={false}>
-            {THEMES.map((th, i) => (
-              <TouchableOpacity key={th.name} onPress={() => setTheme(i)} activeOpacity={0.7}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: 16, marginBottom: 8,
-                  backgroundColor: colors.card, borderWidth: themeIndex === i ? 2 : 1,
-                  borderColor: themeIndex === i ? th.accent : cardBorder }}>
-                <View style={{ flexDirection: 'row', gap: 5 }}>
-                  {[th.accent, th.bg, th.card].map((c, j) => (
-                    <View key={j} style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: c, borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.1)' }} />
-                  ))}
-                </View>
-                <Text style={{ flex: 1, fontSize: 15, fontWeight: '600', color: textPrimary }}>{lang === 'en' ? th.nameEn : th.name}</Text>
-                {themeIndex === i && (
-                  <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: th.accent, alignItems: 'center', justifyContent: 'center' }}>
-                    <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>✓</Text>
-                  </View>
-                )}
-              </TouchableOpacity>
-            ))}
-            <View style={{ height: 40 }} />
-          </ScrollView>
-        </View>
-      </Modal>
-
-      {/* LANGUAGE PICKER */}
-      <Modal visible={langPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setLangPicker(false)}>
-        <View style={{ flex: 1, backgroundColor: colors.bg, padding: 24 }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, marginTop: 8 }}>
-            <Text style={{ fontSize: 22, fontWeight: '700', color: textPrimary }}>Sprache / Language</Text>
-            <TouchableOpacity onPress={() => setLangPicker(false)}>
-              <Text style={{ color: colors.accent, fontSize: 16, fontWeight: '600' }}>{t('done')}</Text>
-            </TouchableOpacity>
-          </View>
-          {[{ code: 'de', label: 'Deutsch', flag: '🇩🇪' }, { code: 'en', label: 'English', flag: '🇬🇧' }].map(l => (
-            <TouchableOpacity key={l.code} onPress={() => setLang(l.code as any)} activeOpacity={0.7}
+          {THEME_MODES.map(m => (
+            <TouchableOpacity key={m.mode} onPress={() => setMode(m.mode)} activeOpacity={0.7}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 16, marginBottom: 8,
-                backgroundColor: colors.card, borderWidth: lang === l.code ? 2 : 1,
-                borderColor: lang === l.code ? colors.accent : cardBorder }}>
-              <Text style={{ fontSize: 28 }}>{l.flag}</Text>
-              <Text style={{ flex: 1, fontSize: 16, fontWeight: '600', color: textPrimary }}>{l.label}</Text>
-              {lang === l.code && (
+                backgroundColor: colors.card, borderWidth: mode === m.mode ? 2 : 1,
+                borderColor: mode === m.mode ? colors.accent : cardBorder }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 16, fontWeight: '600', color: textPrimary }}>{m.label}</Text>
+                <Text style={{ fontSize: 13, color: textMuted, marginTop: 2 }}>{m.description}</Text>
+              </View>
+              {mode === m.mode && (
                 <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
                   <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>✓</Text>
                 </View>
@@ -790,32 +680,10 @@ export default function HomeScreen() {
         </View>
       </Modal>
 
-      {/* JOURNAL MODAL */}
+      {/* TAGESNOTIZ-SHEET */}
       <JournalModal
         visible={journalOpen} entry={journal} accent={colors.accent}
-        isDark={isDark} lang={lang} onSave={saveJournal} onClose={() => setJournalOpen(false)}
-      />
-
-      {/* HOME EDIT MODE */}
-      <EditHomeCardsModal
-        visible={editHomeOpen}
-        layout={homeLayout}
-        labels={{
-          performance: t('home_card_performance'),
-          sleep: t('home_card_sleep'),
-          energy: t('home_card_energy'),
-          nutrition: t('home_card_nutrition'),
-          readiness: t('home_card_readiness'),
-          journal: t('home_card_journal'),
-          todo: t('home_card_todo'),
-        }}
-        accent={colors.accent}
-        isDark={isDark}
-        title={t('home_edit_title')}
-        subtitle={t('home_edit_subtitle')}
-        doneLabel={t('home_edit_done')}
-        onChangeLayout={(next) => { setHomeLayout(next); saveHomeLayout(next); }}
-        onClose={() => setEditHomeOpen(false)}
+        isDark={isDark} onSave={saveJournal} onClose={() => setJournalOpen(false)}
       />
     </View>
   );

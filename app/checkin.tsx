@@ -73,7 +73,7 @@ export default function CheckinScreen() {
     await AsyncStorage.setItem('checkinHistory', JSON.stringify(filtered));
     setLastScore(score);
     setSaved(true);
-    router.push('/score-reveal' as any);
+    router.back();
   }
 
   const sections = [

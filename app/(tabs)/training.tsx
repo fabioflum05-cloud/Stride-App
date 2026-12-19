@@ -1156,7 +1156,7 @@ function WorkoutDetailModal({ item, T, t, lang, onClose }: {
                     <Text style={{ fontSize: 15, fontWeight: '700', color: T.text1, flex: 1 }}>{ex.name}</Text>
                     {ex.muscleGroup ? (
                       <View style={{ backgroundColor: (MUSCLE_COLORS[ex.muscleGroup] ?? T.orange) + '1A', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4 }}>
-                        <Text style={{ fontSize: 10, fontWeight: '600', color: MUSCLE_COLORS[ex.muscleGroup] ?? T.orange }}>{translateMuscle(ex.muscleGroup, lang)}</Text>
+                        <Text style={{ fontSize: 10, fontWeight: '600', color: MUSCLE_COLORS[ex.muscleGroup] ?? T.orange }}>{translateMuscle(ex.muscleGroup)}</Text>
                       </View>
                     ) : null}
                   </View>
@@ -1320,7 +1320,7 @@ function RoutineDetail({ routine, onStart, onBack }: { routine: Routine; onStart
               <View key={i} style={[field.row, i < all.length - 1 && field.rowBorder]}>
                 <View style={[field.dot, { backgroundColor: MUSCLE_COLORS[ex.muscleGroup] ?? T.orange }]} />
                 <View style={{ flex: 1 }}><Text style={field.rowText}>{ex.name}</Text>{ex.equipment && <Text style={{ fontSize: 10, color: T.text4 }}>{ex.equipment}</Text>}</View>
-                <Text style={{ fontSize: 11, color: T.text4 }}>{translateMuscle(ex.muscleGroup, lang)}</Text>
+                <Text style={{ fontSize: 11, color: T.text4 }}>{translateMuscle(ex.muscleGroup)}</Text>
               </View>
             ))}
           </View>
@@ -1415,7 +1415,7 @@ function ActiveGymWorkout({ workout, userMaxes, prHistory, lastWorkoutData, onUp
             return (
               <View key={exercise.id} style={activeS.exCard}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-                  <View style={[activeS.musclePill, { backgroundColor: mc + '22' }]}><Text style={[activeS.musclePillText, { color: mc }]}>{translateMuscle(exercise.muscleGroup, lang)}</Text></View>
+                  <View style={[activeS.musclePill, { backgroundColor: mc + '22' }]}><Text style={[activeS.musclePillText, { color: mc }]}>{translateMuscle(exercise.muscleGroup)}</Text></View>
                   <View style={{ flex: 1 }}>
                     <Text style={activeS.exName}>{exercise.name}</Text>
                     {exercise.equipment && <Text style={{ fontSize: 10, color: T.text4, marginTop: 1 }}>{exercise.equipment}</Text>}
@@ -1565,14 +1565,14 @@ function BodyModal({ muscles, onClose }: { muscles: MuscleMap; onClose: () => vo
               ))}
             </View>
           </View>
-          {warn.length > 0 && <View style={{ backgroundColor: T.redAlpha, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: T.redBorder }}><Text style={{ color: T.red, fontWeight: '700', marginBottom: 4 }}>{t('training_rest_today')}</Text><Text style={{ color: T.red, opacity: 0.8, fontSize: 12 }}>{warn.map(m => translateMuscle(m, lang)).join(', ')}</Text></View>}
-          {ready.length > 0 && <View style={{ backgroundColor: T.greenAlpha, borderRadius: 14, padding: 14, marginBottom: 16, borderWidth: 1, borderColor: T.greenBorder }}><Text style={{ color: T.green, fontWeight: '700', marginBottom: 4 }}>{t('training_ready')}</Text><Text style={{ color: T.green, opacity: 0.8, fontSize: 12 }}>{ready.map(m => translateMuscle(m, lang)).join(', ')}</Text></View>}
+          {warn.length > 0 && <View style={{ backgroundColor: T.redAlpha, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: T.redBorder }}><Text style={{ color: T.red, fontWeight: '700', marginBottom: 4 }}>{t('training_rest_today')}</Text><Text style={{ color: T.red, opacity: 0.8, fontSize: 12 }}>{warn.map(m => translateMuscle(m)).join(', ')}</Text></View>}
+          {ready.length > 0 && <View style={{ backgroundColor: T.greenAlpha, borderRadius: 14, padding: 14, marginBottom: 16, borderWidth: 1, borderColor: T.greenBorder }}><Text style={{ color: T.green, fontWeight: '700', marginBottom: 4 }}>{t('training_ready')}</Text><Text style={{ color: T.green, opacity: 0.8, fontSize: 12 }}>{ready.map(m => translateMuscle(m)).join(', ')}</Text></View>}
           {MUSCLE_GROUPS.map(m => {
             const lvl = muscles[m]?.level ?? 100;
             const color = getMuscleRecoveryColor(lvl);
             return (
               <View key={m} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.borderSoft }}>
-                <Text style={{ fontSize: 13, fontWeight: '500', color: T.text1, width: 100 }}>{translateMuscle(m, lang)}</Text>
+                <Text style={{ fontSize: 13, fontWeight: '500', color: T.text1, width: 100 }}>{translateMuscle(m)}</Text>
                 <View style={{ flex: 1, height: 4, backgroundColor: T.card, borderRadius: 2 }}>
                   <View style={{ height: 4, borderRadius: 2, backgroundColor: color, width: `${lvl}%` as any }} />
                 </View>

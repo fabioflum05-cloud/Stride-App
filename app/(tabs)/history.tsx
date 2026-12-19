@@ -12,10 +12,8 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import Svg, { Circle, Line, Polyline, Text as SvgText } from 'react-native-svg';
-import { EditHomeCardsModal } from '../../components/EditHomeCardsModal';
 import { useLanguage } from '../../constants/LanguageContext';
 import { getFullPalette, useAppTheme } from '../../constants/ThemeContext';
-import { DEFAULT_HISTORY_TILES, getHistoryTilesLayout, HistoryTileConfig, HistoryTileId, saveHistoryTilesLayout } from '../../utils/historyTiles';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface DayData {
@@ -201,8 +199,6 @@ export default function HistoryScreen() {
   const [selected, setSelected]= useState<MetricKey[]>(['perfScore', 'sleepScore', 'hrv']);
   const [range,    setRange]   = useState<Range>(14);
   const [loaded,   setLoaded]  = useState(false);
-  const [tilesLayout, setTilesLayout] = useState<HistoryTileConfig[]>(DEFAULT_HISTORY_TILES);
-  const [editTilesOpen, setEditTilesOpen] = useState(false);
   const fade = useRef(new Animated.Value(0)).current;
 
   const theme      = getFullPalette(colors);
@@ -271,7 +267,6 @@ export default function HistoryScreen() {
       new Date(a.date).getTime() - new Date(b.date).getTime()
     );
     setDays(sorted);
-    setTilesLayout(await getHistoryTilesLayout());
     setLoaded(true);
   }, []);
 
@@ -312,26 +307,17 @@ export default function HistoryScreen() {
   };
   const rangedWorkouts = ranged.reduce((s, d) => s + (d.workouts ?? 0), 0);
   const rAvgPerf = rangedAvg('perfScore');
-  const rAvgWorkoutScore = rangedAvg('workoutScore');
   const rAvgSleepScore = rangedAvg('sleepScore');
-  const rAvgSleepHours = rangedAvg('sleepHours', 1);
   const rAvgHRV = rangedAvg('hrv');
-  const rAvgRestingHR = rangedAvg('restingHR');
-  const rAvgBattLevel = rangedAvg('battLevel');
-  const rAvgRecovery = rangedAvg('recovery');
 
-  const tileCatalog: Record<HistoryTileId, { label: string; value: string; color: string }> = {
-    workouts:     { label: lang === 'en' ? 'Workouts' : 'Trainings', value: rangedWorkouts.toString(), color: colors.accent },
-    perfScore:    { label: lang === 'en' ? 'Avg Performance' : 'Ø Performance', value: rAvgPerf !== null ? `${rAvgPerf}` : '—', color: '#818CF8' },
-    workoutScore: { label: lang === 'en' ? 'Avg Training Score' : 'Ø Trainings-Score', value: rAvgWorkoutScore !== null ? `${rAvgWorkoutScore}` : '—', color: '#C084FC' },
-    sleepScore:   { label: lang === 'en' ? 'Avg Sleep Score' : 'Ø Sleep Score', value: rAvgSleepScore !== null ? `${rAvgSleepScore}` : '—', color: '#60A5FA' },
-    sleepHours:   { label: lang === 'en' ? 'Avg Sleep' : 'Ø Schlaf', value: rAvgSleepHours !== null ? `${rAvgSleepHours}h` : '—', color: '#818CF8' },
-    hrv:          { label: 'Ø HRV', value: rAvgHRV !== null ? `${rAvgHRV}ms` : '—', color: '#4ADE80' },
-    restingHR:    { label: lang === 'en' ? 'Avg Resting HR' : 'Ø Ruhepuls', value: rAvgRestingHR !== null ? `${rAvgRestingHR}bpm` : '—', color: '#F87171' },
-    battLevel:    { label: lang === 'en' ? 'Avg Energy' : 'Ø Energie', value: rAvgBattLevel !== null ? `${rAvgBattLevel}%` : '—', color: '#FBBF24' },
-    recovery:     { label: lang === 'en' ? 'Avg Recovery' : 'Ø Erholung', value: rAvgRecovery !== null ? `${rAvgRecovery}` : '—', color: '#34D399' },
-  };
-  const visibleTiles = tilesLayout.filter(c => c.visible);
+  // Feste Übersicht statt konfigurierbarer Kacheln — dieselben vier, die bisher
+  // standardmäßig sichtbar waren.
+  const tiles: { id: string; label: string; value: string; color: string }[] = [
+    { id: 'workouts',   label: 'Trainings',    value: rangedWorkouts.toString(), color: colors.accent },
+    { id: 'perfScore',  label: 'Ø Performance', value: rAvgPerf !== null ? `${rAvgPerf}` : '—', color: '#818CF8' },
+    { id: 'sleepScore', label: 'Ø Sleep Score', value: rAvgSleepScore !== null ? `${rAvgSleepScore}` : '—', color: '#60A5FA' },
+    { id: 'hrv',        label: 'Ø HRV',         value: rAvgHRV !== null ? `${rAvgHRV}ms` : '—', color: '#4ADE80' },
+  ];
 
   const cardStyle = { backgroundColor: card, borderRadius: 20, padding: 20, marginBottom: 12, ...theme.shadow };
 
@@ -357,27 +343,16 @@ export default function HistoryScreen() {
           </View>
 
           {/* ── Summary ── */}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: textDim }}>
-              {lang === 'en' ? `Overview · last ${range} days` : `Übersicht · letzte ${range} Tage`}
-            </Text>
-            <TouchableOpacity onPress={() => setEditTilesOpen(true)} activeOpacity={0.6}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Text style={{ fontSize: 11 }}>⚙️</Text>
-              <Text style={{ fontSize: 11, fontWeight: '600', color: textMuted }}>{lang === 'en' ? 'Customize' : 'Anpassen'}</Text>
-            </TouchableOpacity>
-          </View>
+          <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', color: textDim, marginBottom: 10 }}>
+            {`Übersicht · letzte ${range} Tage`}
+          </Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
-            {visibleTiles.map(c => {
-              const tile = tileCatalog[c.id];
-              const w = visibleTiles.length <= 4 ? (100 / visibleTiles.length) : 48;
-              return (
-                <View key={c.id} style={{ flexBasis: `${w}%` as any, flexGrow: 1, backgroundColor: card, borderRadius: 16, padding: 12, alignItems: 'center', ...theme.shadow }}>
-                  <Text style={{ fontSize: 18, fontWeight: '800', color: tile.color, letterSpacing: -0.5 }}>{tile.value}</Text>
-                  <Text style={{ fontSize: 9, color: textDim, textTransform: 'uppercase', letterSpacing: 0.8, marginTop: 4, textAlign: 'center', fontWeight: '600' }}>{tile.label}</Text>
-                </View>
-              );
-            })}
+            {tiles.map(tile => (
+              <View key={tile.id} style={{ flexBasis: '22%' as any, flexGrow: 1, backgroundColor: card, borderRadius: 16, padding: 12, alignItems: 'center', ...theme.shadow }}>
+                <Text style={{ fontSize: 18, fontWeight: '800', color: tile.color, letterSpacing: -0.5 }}>{tile.value}</Text>
+                <Text style={{ fontSize: 9, color: textDim, textTransform: 'uppercase', letterSpacing: 0.8, marginTop: 4, textAlign: 'center', fontWeight: '600' }}>{tile.label}</Text>
+              </View>
+            ))}
           </View>
 
           {/* ── Range Selector ── */}
@@ -561,29 +536,6 @@ export default function HistoryScreen() {
 
         </Animated.View>
       </ScrollView>
-
-      <EditHomeCardsModal
-        visible={editTilesOpen}
-        layout={tilesLayout}
-        labels={{
-          workouts: tileCatalog.workouts.label,
-          perfScore: tileCatalog.perfScore.label,
-          workoutScore: tileCatalog.workoutScore.label,
-          sleepScore: tileCatalog.sleepScore.label,
-          sleepHours: tileCatalog.sleepHours.label,
-          hrv: tileCatalog.hrv.label,
-          restingHR: tileCatalog.restingHR.label,
-          battLevel: tileCatalog.battLevel.label,
-          recovery: tileCatalog.recovery.label,
-        }}
-        accent={colors.accent}
-        isDark={isDark}
-        title={lang === 'en' ? 'Customize Overview' : 'Übersicht anpassen'}
-        subtitle={lang === 'en' ? 'Show/hide tiles and drag to reorder.' : 'Kacheln ein-/ausblenden und per Ziehen neu anordnen.'}
-        doneLabel={lang === 'en' ? 'Done' : 'Fertig'}
-        onChangeLayout={(next) => { setTilesLayout(next); saveHistoryTilesLayout(next); }}
-        onClose={() => setEditTilesOpen(false)}
-      />
     </View>
   );
 }

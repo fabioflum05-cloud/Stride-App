@@ -69,7 +69,7 @@ function ProgressDots({ total, current }: { total: number; current: number }) {
 const TOTAL_STEPS = 4;
 
 export default function OnboardingScreen() {
-  const { lang, setLang, t } = useLanguage();
+  const { t } = useLanguage();
   const { completeOnboarding } = useOnboarding();
   const [step, setStep] = useState(0);
   const [name, setName] = useState('');
@@ -143,20 +143,6 @@ export default function OnboardingScreen() {
             </View>
             <Text style={[styles.stepTitle, { textAlign: 'center' }]}>{t('onboarding_welcome_title')}</Text>
             <Text style={[styles.stepSub, { textAlign: 'center' }]}>{t('onboarding_welcome_subtitle')}</Text>
-
-            <Text style={styles.langLabel}>{t('onboarding_choose_language')}</Text>
-            <View style={styles.langRow}>
-              <TouchableOpacity
-                style={[styles.langBtn, lang === 'de' && styles.langBtnActive]}
-                onPress={() => setLang('de')} activeOpacity={0.85}>
-                <Text style={[styles.langBtnText, lang === 'de' && { color: theme.orange }]}>🇩🇪 Deutsch</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.langBtn, lang === 'en' && styles.langBtnActive]}
-                onPress={() => setLang('en')} activeOpacity={0.85}>
-                <Text style={[styles.langBtnText, lang === 'en' && { color: theme.orange }]}>🇬🇧 English</Text>
-              </TouchableOpacity>
-            </View>
           </ScrollView>
         )}
 
@@ -321,11 +307,6 @@ const styles = StyleSheet.create({
   stepTitle: { fontSize: 36, fontWeight: '800', color: theme.textPrimary, letterSpacing: -1, lineHeight: 42, marginBottom: 10 },
   stepSub: { fontSize: 14, color: theme.textSecondary, lineHeight: 20, marginBottom: 28 },
 
-  langLabel: { fontSize: 11, fontWeight: '600', color: theme.textSecondary, textTransform: 'uppercase', letterSpacing: 1, textAlign: 'center', marginBottom: 12 },
-  langRow: { flexDirection: 'row', gap: 10, justifyContent: 'center' },
-  langBtn: { paddingHorizontal: 20, paddingVertical: 14, borderRadius: 14, backgroundColor: theme.card, borderWidth: 1.5, borderColor: theme.border },
-  langBtnActive: { borderColor: theme.orange, backgroundColor: theme.orangeLight },
-  langBtnText: { fontSize: 15, fontWeight: '600', color: theme.textPrimary },
 
   featureList: { gap: 12 },
   featureCard: { backgroundColor: theme.card, borderRadius: 16, padding: 16, flexDirection: 'row', alignItems: 'flex-start', gap: 14, borderWidth: 1, borderColor: theme.border },

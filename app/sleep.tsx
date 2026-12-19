@@ -133,7 +133,7 @@ export default function SleepScreen() {
 
   setLastScore(score);
   setSaved(true);
-  router.push('/score-reveal' as any);
+  router.back();
 }
   return (
     <KeyboardAvoidingView

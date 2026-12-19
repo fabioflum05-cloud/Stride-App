@@ -3,7 +3,6 @@ import { Redirect, Slot, usePathname } from 'expo-router';
 import React, { Component, type ReactNode, useEffect, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { LanguageProvider } from '../constants/LanguageContext';
 import { OnboardingContext } from '../constants/OnboardingContext';
 import { theme } from '../constants/theme';
 import { ThemeProvider } from '../constants/ThemeContext';
@@ -84,17 +83,15 @@ export default function RootLayout() {
     <GestureHandlerRootView style={styles.root}>
       <ErrorBoundary>
         <ThemeProvider>
-          <LanguageProvider>
-            <OnboardingContext.Provider value={{ completeOnboarding: () => setNeedsOnboarding(false) }}>
-              {!ready ? (
-                <View style={styles.root} />
-              ) : needsOnboarding && pathname !== '/onboarding' ? (
-                <Redirect href="/onboarding" />
-              ) : (
-                <Slot />
-              )}
-            </OnboardingContext.Provider>
-          </LanguageProvider>
+          <OnboardingContext.Provider value={{ completeOnboarding: () => setNeedsOnboarding(false) }}>
+            {!ready ? (
+              <View style={styles.root} />
+            ) : needsOnboarding && pathname !== '/onboarding' ? (
+              <Redirect href="/onboarding" />
+            ) : (
+              <Slot />
+            )}
+          </OnboardingContext.Provider>
         </ThemeProvider>
       </ErrorBoundary>
     </GestureHandlerRootView>

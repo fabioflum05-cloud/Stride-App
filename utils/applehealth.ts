@@ -31,7 +31,6 @@ const LAST_SYNC_KEY = 'appleHealthLastSync';
 const WORKOUTS_KEY = 'workouts';
 const BATTERY_KEY = 'batteryData';
 const MUSCLE_KEY = 'muscleRecovery';
-const LANGUAGE_KEY = 'appLanguage';
 
 type Lang = 'de' | 'en';
 
@@ -863,8 +862,7 @@ async function syncAppleHealthWorkoutsInternal(): Promise<{ added: number }> {
     return { added: 0 };
   }
 
-  const langRaw = await AsyncStorage.getItem(LANGUAGE_KEY);
-  const lang: Lang = langRaw === 'en' ? 'en' : 'de';
+  const lang: Lang = 'de';
 
   const raw = await AsyncStorage.getItem(WORKOUTS_KEY);
   const stored: StoredWorkout[] = raw ? JSON.parse(raw) : [];

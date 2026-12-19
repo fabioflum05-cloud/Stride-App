@@ -122,9 +122,9 @@ export async function saveWidgetConfig(config: WidgetConfig): Promise<void> {
   await syncWidgetData();
 }
 
+/** Die App ist einsprachig deutsch (siehe constants/LanguageContext.tsx). */
 async function getLang(): Promise<Lang> {
-  const raw = await AsyncStorage.getItem('appLanguage');
-  return raw === 'en' ? 'en' : 'de';
+  return 'de';
 }
 
 /** Gathers all widget metrics from AsyncStorage / HealthKit-derived data. */
